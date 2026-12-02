@@ -6,6 +6,16 @@ y las versiones del proyecto siguen versionado semántico.
 
 ## [Sin publicar]
 
+### Actualizado — Mantenimiento de Expo Go y dependencias — 2026-12-02
+
+- Actualiza Expo a 58.1.1 estable y expo-file-system a 58.0.16 con la CLI
+  oficial, conforme al registro de compatibilidad de Expo Go para SDK 58.
+- Renueva cross-spawn 7.1.2, ws 7.5.14 y terser 5.51.4 dentro de los rangos
+  compatibles para resolver los avisos críticos/altos y de mapas de fuentes de npm.
+  No usa actualizaciones forzadas ni baja a otra generación de SDK.
+- Conserva chats, SecureStore, identificadores, sesiones de Expo, Tailscale
+  privado y ajustes de IA/GPU; no requiere cambios de código ni del backend.
+
 ### Actualizado — Expo 58.1 compatible con Expo Go — 2026-11-26
 
 - Actualiza Expo de 58.0.26 a 58.1.0 estable, recomendado para SDK 58 por el
