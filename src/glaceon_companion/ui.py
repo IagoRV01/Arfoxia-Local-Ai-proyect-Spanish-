@@ -498,10 +498,11 @@ class Bridge(QObject):
 
         future.add_done_callback(finished)
 
-    def set_model_mode(self, mode: str) -> None:
+    def set_model_mode(self, mode: str, *, dual_profile: str = "standard") -> None:
         future = self.pool.submit(
             asyncio.run,
-            self.service.set_model_mode(mode),
+            self.service.set_model_mode(mode, dual_profile=dual_profile) if dual_profile != "standard"
+            else self.service.set_model_mode(mode),
         )
 
         def finished(item: Any) -> None:
@@ -2232,6 +2233,10 @@ class GpuManagerDialog(QDialog):
         second_row = QHBoxLayout()
         self.power_button = QPushButton("⚡ Potencia · GPU 16 GB")
         self.dual_button = QPushButton("✦ Dual · Qwen3.8 Extra High · 16 + 5,5 GB")
+        self.extra_dual_buttons = {
+            "obliterated": QPushButton("Dual · Qwen 3.8 27B Obliterated"),
+            "qwen4": QPushButton("Dual · Qwen 4 35B-A3B compacto"),
+        }
         self.unload_button = QPushButton("Apagar IA · liberar toda la VRAM")
         self.refresh_button = QPushButton("Actualizar")
         second_row.addWidget(self.power_button, 1)
@@ -2245,6 +2250,9 @@ class GpuManagerDialog(QDialog):
         layout.addLayout(first_row)
         layout.addLayout(second_row)
         layout.addWidget(self.dual_button)
+        for profile_id, button in self.extra_dual_buttons.items():
+            layout.addWidget(button)
+            button.clicked.connect(lambda _checked=False, profile_id=profile_id: self._set_mode("dual", profile_id))
 
         self.gaming_button.clicked.connect(
             lambda: self._set_mode("gaming_gpu")
@@ -2289,10 +2297,12 @@ class GpuManagerDialog(QDialog):
     @classmethod
     def status_html(cls, status: dict[str, Any]) -> str:
         mode = str(status.get("requested_mode") or "normal")
+        dual_label = next((profile["label"] for profile in status.get("dual_profiles", [])
+                           if profile.get("id") == status.get("dual_profile")), "Qwen3.8 Extra High")
         mode_labels = {
             "normal": "Normal · GPU de IA",
             "power": "Potencia · GPU de IA",
-            "dual": "Dual · Qwen3.8 Extra High · ambas GPU",
+            "dual": f"Dual · {dual_label} · ambas GPU",
             "gaming_gpu": "Modelo pequeño · GPU de juego",
         }
         model = html.escape(str(status.get("model") or "Sin modelo seleccionado"))
@@ -2312,7 +2322,8 @@ class GpuManagerDialog(QDialog):
             )
         ]
         if mode == "dual":
-            sections.append("<div><b>Razonamiento:</b> Extra High · vigilancia cada 20 s · descarga manual</div>")
+            effort = "High" if status.get("dual_reasoning_effort") == "high" else "Extra High"
+            sections.append(f"<div><b>Razonamiento:</b> {effort} · vigilancia cada 20 s · descarga manual</div>")
             if status.get("dual_warning"):
                 sections.append(f"<div style='color:#ffc56b'>{html.escape(str(status['dual_warning']))}</div>")
         gpus = status.get("gpus")
@@ -2398,7 +2409,7 @@ class GpuManagerDialog(QDialog):
         self._update_controls()
         requester()
 
-    def _set_mode(self, mode: str) -> None:
+    def _set_mode(self, mode: str, dual_profile: str = "standard") -> None:
         if self.busy or self.refresh_pending:
             return
         game = self.last_status.get("game") or {}
@@ -2426,8 +2437,13 @@ class GpuManagerDialog(QDialog):
             "gaming_gpu": "Iniciando Ollama privado en la GPU de 8 GB…",
         }
         self.state_label.setText(labels.get(mode, "Cambiando perfil…"))
+        if dual_profile != "standard":
+            self.state_label.setText("Cargando el modelo seleccionado en ambas GPU; comprobando VRAM…")
         self._update_controls()
-        setter(mode)
+        if dual_profile == "standard":
+            setter(mode)
+        else:
+            setter(mode, dual_profile=dual_profile)
 
     def _unload_models(self) -> None:
         if self.busy or self.refresh_pending:
@@ -2453,7 +2469,7 @@ class GpuManagerDialog(QDialog):
             self.state_label.setText("IA apagada para jugar. Selecciona un perfil para reactivarla; la mascota sigue funcionando.")
         elif mode == "dual":
             self.state_label.setText(str(self.last_status.get("dual_warning") or
-                "Dual Extra High activo. Avisos cada 20 s; libera la VRAM manualmente antes de jugar."))
+                "Dual activo. Avisos cada 20 s; libera la VRAM manualmente antes de jugar."))
         elif mode == "gaming_gpu":
             self.state_label.setText(
                 "Modelo pequeño activo exclusivamente en la GPU de 8 GB."
@@ -2514,10 +2530,21 @@ class GpuManagerDialog(QDialog):
         )
         paused = bool(self.last_status.get("ai_paused"))
         self.normal_button.setEnabled(controls_available and (mode != "normal" or paused))
+        active_dual = mode == "dual" and not paused
+        current_profile = self.last_status.get("dual_profile", "standard")
+        standard_active = active_dual and current_profile == "standard"
         self.dual_button.setEnabled(controls_available and not game_active
-            and self.last_status.get("dual_model_installed") is True and mode != "dual")
-        self.dual_button.setText("✦ Dual activo · ambas GPU" if mode == "dual"
+            and self.last_status.get("dual_model_installed") is True and not standard_active)
+        self.dual_button.setText("✦ Dual activo · ambas GPU" if standard_active
             else "✦ Dual · Qwen3.8 Extra High · 16 + 5,5 GB")
+        profiles = {row["id"]: row for row in self.last_status.get("dual_profiles", [])}
+        for profile_id, button in self.extra_dual_buttons.items():
+            profile = profiles.get(profile_id, {})
+            selected = active_dual and current_profile == profile_id
+            button.setEnabled(controls_available and not game_active and profile.get("installed") is True and not selected)
+            label = "Qwen 4 35B-A3B compacto" if profile_id == "qwen4" else "Qwen 3.8 27B Obliterated"
+            suffix = " · Activo" if selected else (" · No instalado" if not profile.get("installed") else "")
+            button.setText(f"Dual · {label}{suffix}")
         self.power_button.setEnabled(
             controls_available
             and power_installed is not False

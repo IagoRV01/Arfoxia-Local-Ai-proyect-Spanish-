@@ -15,6 +15,7 @@ import type {
   ConversationMessagesResponse,
   Credentials,
   DeleteConversationResponse,
+  DualProfileId,
   Health,
   GameStreamingStatus,
   GameStreamingDestination,
@@ -267,10 +268,10 @@ export class ArfoxiaApi {
     return this.request<ModelStatus>('/api/model/status');
   }
 
-  setModelMode(mode: RequestedModelMode): Promise<ModelStatus> {
+  setModelMode(mode: RequestedModelMode, profile?: DualProfileId): Promise<ModelStatus> {
     return this.request<ModelStatus>(MODEL_MODE_ENDPOINT, {
       method: 'POST',
-      body: modelModeRequest(mode),
+      body: modelModeRequest(mode, profile),
       timeoutMs: 1_800_000,
     });
   }

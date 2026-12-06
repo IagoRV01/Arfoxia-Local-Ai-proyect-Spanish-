@@ -1,4 +1,5 @@
 import asyncio
+import json
 from dataclasses import replace
 
 import httpx
@@ -6,6 +7,7 @@ import pytest
 
 from glaceon_companion.config import CompanionConfig
 from glaceon_companion.dual_gpu import DualGpuRuntime
+from glaceon_companion.dual_profiles import EXTRA_DUAL_PROFILES
 from glaceon_companion.model_policy import GameSnapshot, GpuDevice, GpuSnapshot
 from glaceon_companion.ollama_client import OllamaClient
 
@@ -63,6 +65,63 @@ def test_dual_options_cannot_force_single_gpu_or_unbounded_context():
     assert runtime.options()["num_batch"] == 128
     assert runtime.options()["draft_num_predict"] == 1
     assert "main_gpu" not in runtime.options()
+
+
+@pytest.mark.parametrize("name,split,context", [
+    ("obliterated", "72,28", 16384), ("qwen4", "69,31", 4096),
+])
+def test_optional_dual_profiles_use_separate_store_and_gpu_limits(tmp_path, name, split, context):
+    profile = EXTRA_DUAL_PROFILES[name]
+    runtime = DualGpuRuntime(CompanionConfig(), tmp_path)
+    runtime.profile_id = name
+    store = tmp_path / "store"
+    model, tag = profile.model.split(":")
+    manifest = store / "manifests-v2" / "ollama.com" / "library" / model / tag
+    manifest.parent.mkdir(parents=True)
+    receipt = tmp_path / "dual-model-library.json"
+    receipt.write_text(json.dumps({"store": str(store), "models": {name: profile.model}}))
+    assert not runtime.extra_installed(profile)
+    with pytest.raises(RuntimeError, match="no está instalado"):
+        runtime.environment(snapshot(runtime.config))
+    manifest.write_text("{}")
+    env = runtime.environment(snapshot(runtime.config))
+    assert env["OLLAMA_MODELS"] == str(store)
+    assert env["LLAMA_ARG_TENSOR_SPLIT"] == split
+    assert runtime.options()["num_ctx"] == context
+    assert runtime.options()["draft_num_predict"] == 0
+    assert runtime.options()["num_gpu"] == 999
+    assert not runtime.capacity_error(snapshot(runtime.config, ai_used=300, gaming_used=300))
+    assert runtime.capacity_error(snapshot(runtime.config, ai_used=300, gaming_used=3000))
+    runtime.profile_id = "standard"
+    assert runtime.environment(snapshot(runtime.config))["OLLAMA_MODELS"] != str(store)
+    assert runtime.limits_mib[1] == 5632
+
+
+@pytest.mark.parametrize("gaming_delta", [64, 4096])
+def test_optional_dual_preload_checks_both_devices(monkeypatch, gaming_delta):
+    runtime = DualGpuRuntime(CompanionConfig(), None)
+    runtime.profile_id = "obliterated"
+    runtime._baseline = (300, 300)
+    original = httpx.AsyncClient
+
+    def respond(request):
+        if request.url.path == "/api/ps":
+            return httpx.Response(200, json={"models": [
+                {"name": runtime.model, "size": 10000, "size_vram": 10000}
+            ]})
+        return httpx.Response(200, json={"done": True})
+
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: original(transport=httpx.MockTransport(respond), **kw))
+    monkeypatch.setattr(runtime, "guard", lambda: "")
+    monkeypatch.setattr(runtime, "cpu_offload_error", lambda: "")
+    monkeypatch.setattr("glaceon_companion.dual_gpu.detect_game_processes", lambda _: GameSnapshot(False))
+    monkeypatch.setattr("glaceon_companion.dual_gpu.probe_nvidia_gpus",
+                        lambda: snapshot(runtime.config, 13000, 300 + gaming_delta))
+    if gaming_delta == 64:
+        with pytest.raises(RuntimeError, match="ambas GPU"):
+            asyncio.run(runtime.preload())
+    else:
+        asyncio.run(runtime.preload())
 
 
 @pytest.mark.parametrize("percent,accepted", [(100, True), (90, False), (0, False)])

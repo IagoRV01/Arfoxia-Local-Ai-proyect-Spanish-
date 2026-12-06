@@ -276,6 +276,16 @@ export interface DetailedGpuStatus {
   active?: boolean;
 }
 
+export type DualProfileId = 'standard' | 'obliterated' | 'qwen4';
+
+export interface DualProfileStatus {
+  id: Exclude<DualProfileId, 'standard'>;
+  label: string;
+  model: string;
+  context_tokens: number;
+  installed: boolean;
+}
+
 export interface ModelStatus {
   ai_paused?: boolean;
   adaptive_enabled?: boolean;
@@ -283,6 +293,8 @@ export interface ModelStatus {
   model_mode?: 'small' | 'large' | 'power' | 'gaming_gpu' | 'dual' | 'paused';
   dual_model?: string;
   dual_model_installed?: boolean;
+  dual_profile?: DualProfileId;
+  dual_profiles?: DualProfileStatus[];
   dual_context_tokens?: number;
   dual_server_running?: boolean;
   dual_blocked_by_game?: boolean;

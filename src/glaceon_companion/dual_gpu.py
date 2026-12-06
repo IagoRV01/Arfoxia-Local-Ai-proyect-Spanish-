@@ -14,6 +14,7 @@ import httpx
 import psutil
 
 from .config import CompanionConfig
+from .dual_profiles import DualProfile, EXTRA_DUAL_PROFILES, extra_model_store
 from .model_policy import GpuSnapshot, detect_game_processes, probe_nvidia_gpus
 
 
@@ -40,6 +41,9 @@ class DualGpuRuntime:
 
     def __init__(self, config: CompanionConfig, runtime_dir: Path | None) -> None:
         self.config = config
+        self.runtime_dir = runtime_dir
+        self.profile_id = "standard"
+        self._baseline: tuple[int, int] | None = None
         self.process: subprocess.Popen | _AdoptedProcess | None = None
         self._lock = threading.RLock()
         self.last_error = ""
@@ -61,7 +65,47 @@ class DualGpuRuntime:
 
     @property
     def limits_mib(self) -> tuple[int, int]:
-        return 16 * 1024, 5632
+        return 16 * 1024, 7168 if self.extra_profile else 5632
+
+    @property
+    def extra_profile(self) -> DualProfile | None:
+        return EXTRA_DUAL_PROFILES.get(self.profile_id)
+
+    @property
+    def model(self) -> str:
+        return self.extra_profile.model if self.extra_profile else self.config.dual_model
+
+    @property
+    def tensor_split(self) -> str:
+        return self.extra_profile.split if self.extra_profile else self.TENSOR_SPLIT
+
+    @property
+    def batch_tokens(self) -> int:
+        return self.extra_profile.batch if self.extra_profile else self.BATCH_TOKENS
+
+    @property
+    def draft_tokens(self) -> int:
+        return self.extra_profile.draft if self.extra_profile else self.DRAFT_TOKENS
+
+    def extra_installed(self, profile: DualProfile) -> bool:
+        return extra_model_store(self.runtime_dir, profile) is not None
+
+    def capacity_error(self, snapshot: GpuSnapshot) -> str:
+        """Check a conservative weight split before starting a new model."""
+        if not (profile := self.extra_profile):
+            return ""
+        try:
+            devices = self.devices(snapshot)
+        except RuntimeError as exc:
+            return str(exc)
+        for device, limit, share in zip(devices, self.limits_mib, profile.split.split(",")):
+            free = min(device.free_vram_mib, limit - device.effective_used_vram_mib)
+            required = profile.weight_mib * int(share) / 100 + 384
+            if free < required:
+                return (f"VRAM insuficiente para {profile.label} en la GPU {device.index}: "
+                        f"{free} MiB libres dentro del límite, hace falta un margen de "
+                        f"aprox. {int(required)} MiB. Cierra aplicaciones gráficas y reintenta.")
+        return ""
 
     def devices(self, snapshot: GpuSnapshot):
         if not snapshot.available:
@@ -113,21 +157,29 @@ class DualGpuRuntime:
             # the visual projector and the desktop, not just the weight files.
             "LLAMA_ARG_FIT": "off",
             "LLAMA_ARG_SPLIT_MODE": "layer",
-            "LLAMA_ARG_TENSOR_SPLIT": self.TENSOR_SPLIT,
+            "LLAMA_ARG_TENSOR_SPLIT": self.tensor_split,
             "LLAMA_ARG_CACHE_RAM": "0",
             "LLAMA_ARG_CTX_CHECKPOINTS": "0",
         })
+        if profile := self.extra_profile:
+            store = extra_model_store(self.runtime_dir, profile)
+            if not store:
+                raise RuntimeError(f"{profile.label} no está instalado en la biblioteca Dual.")
+            environment["OLLAMA_MODELS"] = str(store)
         return environment
 
     def options(self) -> dict:
         return {"num_ctx": self.context_tokens, "num_gpu": 999,
-                "num_batch": self.BATCH_TOKENS, "draft_num_predict": self.DRAFT_TOKENS,
+                "num_batch": self.batch_tokens, "draft_num_predict": self.draft_tokens,
                 "temperature": 1.0, "top_p": 0.95,
                 "top_k": 20, "min_p": 0.0, "presence_penalty": 0.0,
-                "repeat_penalty": 1.0, "num_predict": 16384}
+                "repeat_penalty": 1.0,
+                "num_predict": self.extra_profile.prediction if self.extra_profile else 16384}
 
     @property
     def context_tokens(self) -> int:
+        if self.extra_profile:
+            return self.extra_profile.context
         return max(4096, min(32768, int(self.config.dual_context_tokens)))
 
     def _recover(self) -> None:
@@ -135,6 +187,9 @@ class DualGpuRuntime:
             return
         try:
             data = json.loads(self.marker.read_text(encoding="utf-8"))
+            profile_id = data.get("profile", "standard")
+            if profile_id != "standard" and profile_id not in EXTRA_DUAL_PROFILES:
+                raise ValueError("Invalid Dual profile")
             process = psutil.Process(int(data["pid"]))
             if (abs(process.create_time() - float(data["created"])) < 0.1
                     and os.path.normcase(process.exe()) == os.path.normcase(data["exe"])
@@ -144,6 +199,7 @@ class DualGpuRuntime:
                 # Keep a successfully loaded model resident across UI restarts.
                 # A PID alone is never enough to adopt or terminate a process.
                 self.process = _AdoptedProcess(process)
+                self.profile_id = profile_id
                 return
         except (OSError, ValueError, KeyError, psutil.Error):
             pass
@@ -171,6 +227,7 @@ class DualGpuRuntime:
     def stop_sync(self, reason: str = "") -> None:
         with self._lock:
             process, self.process = self.process, None
+            self._baseline = None
             if reason:
                 self.last_error = reason
             if process is not None and process.poll() is None:
@@ -184,14 +241,24 @@ class DualGpuRuntime:
     async def stop(self) -> None:
         await asyncio.to_thread(self.stop_sync)
 
-    async def start(self, executable: str) -> None:
+    async def start(self, executable: str, *, profile_id: str = "standard") -> None:
+        if profile_id != "standard" and profile_id not in EXTRA_DUAL_PROFILES:
+            raise RuntimeError("Perfil Dual desconocido.")
         if self.owned:
+            if self.profile_id != profile_id:
+                raise RuntimeError("Libera el servidor Dual antes de cambiar de modelo.")
             return
         game = await asyncio.to_thread(detect_game_processes, self.config.game_processes)
         if game.active or game.error:
             raise RuntimeError("El modo Dual solo está disponible si no hay juegos activos y la comprobación funciona.")
         snapshot = await asyncio.to_thread(probe_nvidia_gpus)
+        self.profile_id = profile_id
+        self._baseline = None
         environment = self.environment(snapshot)
+        if error := self.capacity_error(snapshot):
+            raise RuntimeError(error)
+        if self.extra_profile:
+            self._baseline = tuple(device.effective_used_vram_mib for device in self.devices(snapshot))
         try:
             with socket.socket() as probe:
                 probe.bind(("127.0.0.1", 11436))
@@ -215,8 +282,9 @@ class DualGpuRuntime:
                     self.marker.parent.mkdir(parents=True, exist_ok=True)
                     owned = psutil.Process(self.process.pid)
                     self.marker.write_text(json.dumps({"pid": owned.pid,
-                        "created": owned.create_time(), "exe": owned.exe()}), encoding="utf-8")
-            async with httpx.AsyncClient(timeout=2) as client:
+                        "created": owned.create_time(), "exe": owned.exe(),
+                        "profile": self.profile_id}), encoding="utf-8")
+            async with httpx.AsyncClient(timeout=2, trust_env=False) as client:
                 for _ in range(120):
                     if not self.owned:
                         raise RuntimeError("El servidor Dual se ha detenido.")
@@ -269,18 +337,22 @@ class DualGpuRuntime:
         return ""
 
     async def preload(self) -> None:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(900, connect=5)) as client:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(900, connect=5), trust_env=False) as client:
             loading = asyncio.create_task(client.post(f"{self.url}/api/generate", json={
-                "model": self.config.dual_model, "prompt": "", "stream": False,
+                "model": self.model, "prompt": "", "stream": False,
                 "keep_alive": -1, "options": self.options(),
             }))
             try:
                 while not loading.done():
-                    await asyncio.to_thread(self.guard)
+                    warning = await asyncio.to_thread(self.guard)
+                    # The optional models have not been activated yet. Abort
+                    # this provisional load if it starts competing for a GPU.
+                    if self.extra_profile and warning:
+                        raise RuntimeError(warning)
                     await asyncio.wait({loading}, timeout=self.GUARD_INTERVAL_SECONDS)
                 (await loading).raise_for_status()
                 models = (await client.get(f"{self.url}/api/ps")).json().get("models", [])
-                model = next((item for item in models if item.get("name") == self.config.dual_model), {})
+                model = next((item for item in models if item.get("name") == self.model), {})
                 if not model.get("size") or model.get("size_vram", 0) < model["size"] * 0.995:
                     raise RuntimeError("Ollama no cargó el 100 % del modelo en GPU; no usaré RAM para las capas.")
                 # Loading is transactional: never accept a CPU-offloaded model.
@@ -288,6 +360,16 @@ class DualGpuRuntime:
                 error = await asyncio.to_thread(self.cpu_offload_error)
                 if error:
                     raise RuntimeError(error)
+                if self.extra_profile and self._baseline is not None:
+                    game = await asyncio.to_thread(detect_game_processes, self.config.game_processes)
+                    if game.active or game.error:
+                        raise RuntimeError("No puedo activar el perfil Dual: juego detectado o comprobación no disponible.")
+                    snapshot = await asyncio.to_thread(probe_nvidia_gpus)
+                    if error := self.budget_error(snapshot):
+                        raise RuntimeError(error)
+                    if any(device.effective_used_vram_mib - before < 256
+                           for device, before in zip(self.devices(snapshot), self._baseline)):
+                        raise RuntimeError("No se pudo verificar carga del modelo en ambas GPU.")
             except BaseException as exc:
                 self.stop_sync(str(exc))
                 raise

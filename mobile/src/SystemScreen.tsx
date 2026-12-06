@@ -18,6 +18,8 @@ import {
 } from './gpuStatus';
 import {
   MODEL_MODES,
+  dualBlocked,
+  isModelModeActive,
   modelForMode,
   modelModeActionLabel,
   modelModeAvailable,
@@ -28,6 +30,8 @@ import {
   requestedModelMode,
 } from './modelMode';
 import type {
+  DualProfileId,
+  DualProfileStatus,
   ModelStatus,
   PcStatus,
   RequestedModelMode,
@@ -84,7 +88,8 @@ function formatUptime(seconds: number | undefined): string {
   return `${minutes} min`;
 }
 
-function modelBusyKey(mode: RequestedModelMode): string {
+function modelBusyKey(mode: RequestedModelMode, profile: DualProfileId = 'standard'): string {
+  if (mode === 'dual' && profile !== 'standard') return `model-dual-${profile}`;
   return `model-mode:${mode}`;
 }
 
@@ -155,14 +160,14 @@ function LocalSystemScreen({ api, onUnauthorized }: Props) {
   }, [refresh]);
 
   const switchModelMode = useCallback(
-    async (targetMode: RequestedModelMode) => {
-      if (requestedModelMode(model) === targetMode && !model?.ai_paused) {
+    async (targetMode: RequestedModelMode, profile: DualProfileId = 'standard') => {
+      if (isModelModeActive(model, targetMode, profile)) {
         return;
       }
-      setBusyAction(modelBusyKey(targetMode));
+      setBusyAction(modelBusyKey(targetMode, profile));
       setError('');
       try {
-        const result = await api.setModelMode(targetMode);
+        const result = await api.setModelMode(targetMode, profile);
         setModel(result);
         if (result.error) {
           setError(result.error);
@@ -381,10 +386,10 @@ function LocalSystemScreen({ api, onUnauthorized }: Props) {
               key={mode}
               mode={mode}
               status={model}
-              active={currentMode === mode && !model?.ai_paused}
+              active={isModelModeActive(model, mode)}
               busy={
                 busyAction === modelBusyKey(mode) ||
-                Boolean(model?.switching && model.switching_to === mode)
+                Boolean(!busyAction && model?.switching && model.switching_to === mode)
               }
               disabled={
                 !model ||
@@ -393,6 +398,18 @@ function LocalSystemScreen({ api, onUnauthorized }: Props) {
                 !modelModeAvailable(model, mode)
               }
               onPress={() => void switchModelMode(mode)}
+            />
+          ))}
+          {model?.dual_profiles?.map((profile) => (
+            <ModeOption
+              key={profile.id}
+              mode="dual"
+              profile={profile}
+              status={model}
+              active={isModelModeActive(model, 'dual', profile.id)}
+              busy={busyAction === modelBusyKey('dual', profile.id)}
+              disabled={Boolean(busyAction || model.switching || dualBlocked(model) || !profile.installed)}
+              onPress={() => void switchModelMode('dual', profile.id)}
             />
           ))}
         </View>
@@ -566,6 +583,7 @@ function LocalSystemScreen({ api, onUnauthorized }: Props) {
 
 function ModeOption({
   mode,
+  profile,
   status,
   active,
   busy,
@@ -573,20 +591,23 @@ function ModeOption({
   onPress,
 }: {
   mode: RequestedModelMode;
+  profile?: DualProfileStatus;
   status: ModelStatus | null;
   active: boolean;
   busy: boolean;
   disabled: boolean;
   onPress: () => void;
 }) {
-  const modelName = modelForMode(status, mode);
+  const modelName = profile?.model ?? modelForMode(status, mode);
   const blocked =
     (mode === 'gaming_gpu' && status?.gaming_gpu_blocked_by_game === true) ||
-    (mode === 'dual' && status?.dual_blocked_by_game === true);
+    (mode === 'dual' && dualBlocked(status));
   const gameProbeFailed = blocked && Boolean(status?.game?.error);
-  const available = modelModeAvailable(status, mode);
+  const available = profile ? profile.installed && !blocked : modelModeAvailable(status, mode);
   const contextTokens =
-    mode === 'dual' ? status?.dual_context_tokens : mode === 'gaming_gpu'
+    mode === 'dual'
+      ? profile?.context_tokens ?? (status?.dual_profile && status.dual_profile !== 'standard' ? undefined : status?.dual_context_tokens)
+      : mode === 'gaming_gpu'
       ? status?.gaming_gpu_context_tokens
       : mode === 'power'
         ? status?.power_context_tokens
@@ -609,13 +630,13 @@ function ModeOption({
     <View style={[styles.modeOption, active && styles.modeOptionActive]}>
       <View style={styles.modeOptionHeader}>
         <View style={styles.modeOptionText}>
-          <Text style={styles.modeOptionTitle}>{modelModeTitle(mode)}</Text>
+          <Text style={styles.modeOptionTitle}>{profile ? `Dual · ${profile.label}` : modelModeTitle(mode)}</Text>
           <Text style={styles.modeOptionDescription}>
             {blocked
               ? gameProbeFailed
                 ? 'No se ha podido comprobar si hay un juego; Arfoxia espera por seguridad'
                 : 'Un juego está usando esta gráfica; Arfoxia no la tocará'
-              : modelModeDescription(mode)}
+              : profile ? 'Ambas GPU · solo texto · libera la VRAM antes de jugar' : modelModeDescription(mode)}
           </Text>
         </View>
         <StatusPill
@@ -648,7 +669,9 @@ function ModeOption({
         <Text style={styles.modeOptionFacts}>{modeFacts}</Text>
       ) : null}
       <Button
-        label={modelModeActionLabel(status, mode)}
+        label={profile
+          ? active ? 'Activo' : blocked ? 'No disponible mientras juegas' : available ? 'Activar Dual' : 'Pendiente de instalación'
+          : modelModeActionLabel(status, mode)}
         icon={mode === 'gaming_gpu' ? '▣' : mode === 'power' ? '✦' : '◇'}
         variant={active ? 'ghost' : mode === 'power' ? 'primary' : 'secondary'}
         compact

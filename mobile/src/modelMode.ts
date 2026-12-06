@@ -1,4 +1,4 @@
-import type { ModelStatus, RequestedModelMode } from './types';
+import type { DualProfileId, ModelStatus, RequestedModelMode } from './types';
 
 export const MODEL_MODE_ENDPOINT = '/api/model/mode';
 export const MODEL_MODES: RequestedModelMode[] = [
@@ -8,10 +8,26 @@ export const MODEL_MODES: RequestedModelMode[] = [
   'dual',
 ];
 
-export function modelModeRequest(mode: RequestedModelMode): {
+export function modelModeRequest(mode: RequestedModelMode, profile?: DualProfileId): {
   mode: RequestedModelMode;
+  dual_profile?: DualProfileId;
 } {
-  return { mode };
+  return mode === 'dual' && profile && profile !== 'standard'
+    ? { mode, dual_profile: profile }
+    : { mode };
+}
+
+export function isModelModeActive(
+  status: ModelStatus | null,
+  mode: RequestedModelMode,
+  profile: DualProfileId = 'standard',
+): boolean {
+  return !status?.ai_paused && requestedModelMode(status) === mode &&
+    (mode !== 'dual' || (status?.dual_profile ?? 'standard') === profile);
+}
+
+export function dualBlocked(status: ModelStatus | null): boolean {
+  return Boolean(status?.dual_blocked_by_game || status?.game?.active || status?.game?.error);
 }
 
 export function requestedModelMode(
@@ -94,8 +110,7 @@ export function modelModeAvailable(
     return false;
   }
   if (mode === 'dual') {
-    return status.dual_model_installed === true && !status.dual_blocked_by_game &&
-      !status.game?.active && !status.game?.error;
+    return status.dual_model_installed === true && !dualBlocked(status);
   }
   if (mode === 'power') {
     return status.power_model_installed !== false;
@@ -125,7 +140,7 @@ export function modelModeActionLabel(
     return 'Consultando…';
   }
   if (status.ai_paused && mode === 'normal') return 'Activar IA local';
-  if (requestedModelMode(status) === mode && !status.ai_paused) {
+  if (isModelModeActive(status, mode)) {
     return 'Activo';
   }
   if ((mode === 'gaming_gpu' && status.gaming_gpu_blocked_by_game) ||
@@ -162,7 +177,7 @@ export function modelModeButtonLabel(status: ModelStatus | null): string {
   if (status.switching) {
     const switchingTarget =
       status.switching_to ?? requestedModelMode(status);
-    if (switchingTarget === 'dual') return 'Cargando Qwen3.8 en ambas GPU…';
+    if (switchingTarget === 'dual') return 'Cargando modelo en ambas GPU…';
     if (switchingTarget === 'power') {
       return 'Cargando Potencia…';
     }
@@ -184,7 +199,8 @@ export function modelModeReason(status: ModelStatus | null): string {
   if (status?.ai_paused) return 'IA apagada para jugar. Los modelos no se recargan hasta que actives un perfil.';
   if (status?.switching_to === 'dual') return 'Cargando el modo Dual sin offload a RAM';
   if (status?.requested_mode === 'dual') return status.dual_warning ||
-    'Extra High en ambas GPU · vigilancia cada 20 s · libera la VRAM manualmente antes de jugar';
+    (status.dual_profile && status.dual_profile !== 'standard' ? 'Modelo de texto en ambas GPU' : 'Extra High en ambas GPU') +
+    ' · vigilancia cada 20 s · libera la VRAM manualmente antes de jugar';
   if (status?.dual_last_error) return status.dual_last_error;
   if (status?.switching) {
     if (status.switching_to === 'power') {

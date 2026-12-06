@@ -3,6 +3,8 @@ import test from 'node:test';
 
 import {
   MODEL_MODE_ENDPOINT,
+  dualBlocked,
+  isModelModeActive,
   modelModeButtonLabel,
   modelModeActionLabel,
   modelModeAvailable,
@@ -42,6 +44,19 @@ test('dual shows Extra High, manual release and advisory warnings', () => {
   assert.match(modelModeReason(dual), /manualmente/);
   assert.equal(modelModeReason({ ...dual, dual_warning: 'Libera VRAM manualmente' }),
     'Libera VRAM manualmente');
+});
+
+test('optional Dual profiles select a fixed model without changing the legacy request', () => {
+  const qwen4 = status({ requested_mode: 'dual', dual_profile: 'qwen4' });
+  assert.equal(isModelModeActive(qwen4, 'dual', 'qwen4'), true);
+  assert.equal(isModelModeActive(qwen4, 'dual', 'obliterated'), false);
+  assert.equal(isModelModeActive(qwen4, 'dual'), false);
+  assert.match(modelModeReason(qwen4), /Modelo de texto/);
+  assert.equal(dualBlocked({ ...qwen4, game: { active: true, processes: [] } }), true);
+  assert.deepEqual(modelModeRequest('dual', 'qwen4'), { mode: 'dual', dual_profile: 'qwen4' });
+  assert.deepEqual(modelModeRequest('dual', 'obliterated'), { mode: 'dual', dual_profile: 'obliterated' });
+  assert.deepEqual(modelModeRequest('dual', 'standard'), { mode: 'dual' });
+  assert.deepEqual(modelModeRequest('normal', 'qwen4'), { mode: 'normal' });
 });
 
 function status(overrides: Partial<ModelStatus> = {}): ModelStatus {

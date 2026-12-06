@@ -120,3 +120,35 @@ herramientas del modelo ni ejecutan su texto.
 
 Estas fuentes describen el funcionamiento; las velocidades de arriba son
 mediciones locales, no cifras tomadas de las fuentes ni garantías comerciales.
+# Perfiles Dual opcionales (texto)
+
+No sustituyen el Dual original. El perfil Qwen 4 requiere la edición GGUF
+[compacta de aretaic](https://huggingface.co/aretaic/Qwen4-35B-A3B-19GiB-GGUF):
+el [paquete de Ollama](https://ollama.com/library/qwen4/tags) ocupa unos 36–37 GB,
+por encima de los 24 GB de VRAM conjuntos. Obliterated usa el
+[Qwen 3.8 27B Q4_K_M de mradermacher](https://huggingface.co/mradermacher/Qwen3.8-27B-OBLITERATED-GGUF).
+Son conversiones de terceros y no incluyen proyector de imagen en Arfoxia.
+
+| Perfil | GGUF | Reparto inicial 16/8 GB | Contexto de Arfoxia | Batch |
+|---|---:|---:|---:|---:|
+| Qwen 3.8 27B Obliterated | 15,66 GiB | 72/28 | 16.384 | 128 |
+| Qwen 4 35B-A3B compacto | 18,99 GiB | 69/31 | 4.096 | 64 |
+
+Los valores son puntos de partida, no resultados de benchmark. Ambos usan
+Flash Attention y caché KV Q8, sin borrador especulativo. Al activar, Arfoxia
+comprueba el espacio libre, la residencia de las capas en GPU y el uso de
+las dos tarjetas; si falla, no conserva el modelo cargado. No se activan
+durante un juego. Descarga los modelos desde Arfoxia antes de jugar.
+
+Instala desde la raíz con Ollama actualizado y una carpeta dedicada en una
+unidad con espacio para los GGUF, las copias importadas y el margen libre:
+
+```powershell
+.venv/Scripts/python.exe scripts/install_dual_models.py --directory D:/ArfoxiaDualModels --profile all
+```
+
+Puedes usar `--profile obliterated` o `--profile qwen4`. Reejecutar reanuda
+un archivo parcial válido. Se verifican tamaños y SHA‑256; el importador usa
+un Ollama temporal en loopback sin cargar los pesos en las GPU. La UI
+detecta los modelos registrados en la biblioteca local, sin copiar modelos
+ni rutas privadas al repositorio.

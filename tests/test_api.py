@@ -288,8 +288,8 @@ def test_model_mode_switch_is_authenticated_and_strict(tmp_path):
     )
     calls = []
 
-    async def fake_switch(mode):
-        calls.append(mode)
+    async def fake_switch(mode, *, dual_profile=None):
+        calls.append((mode, dual_profile) if dual_profile else mode)
         return {
             "requested_mode": mode,
             "model_mode": "power" if mode == "power" else "large",
@@ -326,6 +326,14 @@ def test_model_mode_switch_is_authenticated_and_strict(tmp_path):
             dual = client.post("/api/model/mode", headers=headers, json={"mode": "dual"})
             assert dual.status_code == 200
             assert calls == ["power", "gaming_gpu", "dual"]
+            for profile in ("obliterated", "qwen4"):
+                response = client.post("/api/model/mode", headers=headers,
+                                       json={"mode": "dual", "dual_profile": profile})
+                assert response.status_code == 200
+                assert calls[-1] == ("dual", profile)
+            for body in ({"mode": "normal", "dual_profile": "qwen4"},
+                         {"mode": "dual", "dual_profile": "https://invalid/model"}):
+                assert client.post("/api/model/mode", headers=headers, json=body).status_code == 422
             assert (
                 client.post(
                     "/api/model/mode",

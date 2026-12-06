@@ -717,10 +717,15 @@ class CompanionService:
     def pair_game_streaming(self, pin: str, name: str, target: str = "local") -> dict[str, Any]:
         return self.game_streaming.pair(pin, name) if target == "local" else self.game_streaming.pair(pin, name, target)
 
-    async def set_model_mode(self, mode: str) -> dict[str, Any]:
+    async def set_model_mode(self, mode: str, *, dual_profile: str = "standard") -> dict[str, Any]:
         """Switch the runtime model profile atomically and warm power mode."""
 
         requested = str(mode or "").strip().casefold()
+        from .dual_profiles import EXTRA_DUAL_PROFILES
+
+        profile = EXTRA_DUAL_PROFILES.get(dual_profile)
+        if dual_profile != "standard" and (requested != "dual" or profile is None):
+            raise RuntimeError("Perfil Dual inválido.")
         if requested not in {"normal", "power", "gaming_gpu", "dual"}:
             raise ValueError(
                 "El modo debe ser «normal», «power», «gaming_gpu» o «dual»."
@@ -729,7 +734,8 @@ class CompanionService:
             if getattr(self.ollama, "switching_to", None) is not None:
                 raise RuntimeError("Ya hay un cambio de GPU o modelo en curso.")
             already_active = (requested == "dual" and self.ollama.requested_mode == "dual"
-                              and self.ollama.dual.owned)
+                              and self.ollama.dual.owned
+                              and self.ollama.dual.profile_id == dual_profile)
             if not already_active:
                 self.ollama.switching_to = requested
         if already_active:
@@ -743,21 +749,27 @@ class CompanionService:
         activation_completed = False
         was_paused = self.config.local_ai_paused
         try:
-            self.config.local_ai_paused = False
-            if requested in {"normal", "power", "dual"} and hasattr(self.ollama, "ensure_primary_server"):
-                await self.ollama.ensure_primary_server()
-            if hasattr(self.ollama, "dual"):
-                await self.ollama.dual.stop()
-                self.ollama.dual.last_error = ""
-                if self.ollama.requested_mode == "dual":
-                    self.ollama.use_normal_mode()
             if requested == "dual":
                 game = await asyncio.to_thread(detect_game_processes, self.config.game_processes)
                 if game.active or game.error:
                     raise RuntimeError("El modo Dual no está disponible mientras juegas o no se puede comprobar.")
+                if profile:
+                    if not self.ollama.dual.extra_installed(profile):
+                        raise RuntimeError(f"{profile.label} no está instalado en la biblioteca Dual.")
+            self.config.local_ai_paused = False
+            if requested in {"normal", "power", "dual"} and hasattr(self.ollama, "ensure_primary_server"):
+                await self.ollama.ensure_primary_server()
+            if requested == "dual" and not profile:
                 installed = await self.ollama.installed_models()
                 if self.config.dual_model.casefold() not in {name.casefold() for name in installed}:
                     raise RuntimeError(f"El modelo Dual {self.config.dual_model} no está instalado.")
+            if hasattr(self.ollama, "dual"):
+                await self.ollama.dual.stop()
+                self.ollama.dual.profile_id = "standard"
+                self.ollama.dual.last_error = ""
+                if self.ollama.requested_mode == "dual":
+                    self.ollama.use_normal_mode()
+            if requested == "dual":
                 self.ollama.use_normal_mode()
                 await self.ollama.stop_gaming_server()
                 configured = {self.config.model.casefold(), self.config.large_model.casefold(),
@@ -767,11 +779,12 @@ class CompanionService:
                         await self.ollama.unload(runtime.name)
                 await asyncio.sleep(1)
                 try:
-                    await self.ollama.dual.start(self.ollama._gaming_ollama_executable())
+                    await self.ollama.dual.start(self.ollama._gaming_ollama_executable(), profile_id=dual_profile)
                     await self.ollama.dual.preload()
                     self.ollama.requested_mode = "dual"
                 except BaseException:
                     self.ollama.dual.stop_sync()
+                    self.ollama.dual.profile_id = "standard"
                     self.ollama.use_normal_mode()
                     raise
             elif requested == "normal":

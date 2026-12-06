@@ -6,6 +6,16 @@ y las versiones del proyecto siguen versionado semántico.
 
 ## [Sin publicar]
 
+### Añadido — Perfiles de texto para dos GPU — 2026-12-07
+
+- Añade Qwen 3.8 27B Obliterated y Qwen 4 35B-A3B compacto como perfiles
+  Dual opcionales en el Gestor de GPU y en PC de la app móvil. Mantiene el
+  Dual original, los modelos instalados y los permisos existentes.
+- Permite descargar e importar los GGUF con SHA-256 verificado en una
+  biblioteca local separada. Los perfiles no se seleccionan automáticamente:
+  necesitan un modelo instalado, ausencia de juegos y verificación de
+  VRAM en ambas GPU sin descarga de capas a RAM.
+
 ### Actualizado — Mantenimiento de Expo Go y dependencias — 2026-12-02
 
 - Actualiza Expo a 58.1.1 estable y expo-file-system a 58.0.16 con la CLI

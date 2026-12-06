@@ -105,6 +105,7 @@ class ModelModeRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     mode: str = Field(pattern=r"^(normal|power|gaming_gpu|dual)$")
+    dual_profile: Literal["standard", "obliterated", "qwen4"] | None = None
 
 
 class GameStreamingPairRequest(BaseModel):
@@ -440,7 +441,11 @@ def create_api(service: CompanionService, token: str, static_dir: Path) -> FastA
 
     @app.post("/api/model/mode", dependencies=[auth])
     async def set_model_mode(request: ModelModeRequest) -> dict[str, Any]:
+        if request.dual_profile is not None and request.mode != "dual":
+            raise HTTPException(status_code=422, detail="dual_profile solo se admite para el modo Dual.")
         try:
+            if request.dual_profile is not None:
+                return await service.set_model_mode(request.mode, dual_profile=request.dual_profile)
             return await service.set_model_mode(request.mode)
         except RuntimeError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc

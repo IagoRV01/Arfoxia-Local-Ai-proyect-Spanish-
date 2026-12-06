@@ -17,6 +17,7 @@ import psutil
 
 from .config import CompanionConfig
 from .dual_gpu import DualGpuRuntime
+from .dual_profiles import EXTRA_DUAL_PROFILES
 from .coding_agent import PROMPT as CODING_PROMPT, enabled as coding_agent_enabled, supported as coding_agent_supported
 from .model_policy import (
     GameSnapshot,
@@ -1451,19 +1452,25 @@ class OllamaClient:
             "power_model": self.config.power_model,
             "dual_model": self.config.dual_model,
             "dual_model_installed": dual_installed,
+            "dual_profile": self.dual.profile_id if self.requested_mode == "dual" else "standard",
+            "dual_profiles": [
+                {"id": p.id, "label": p.label, "model": p.model, "context_tokens": p.context,
+                 "installed": self.dual.extra_installed(p)}
+                for p in EXTRA_DUAL_PROFILES.values()
+            ],
             "dual_context_tokens": self.dual.context_tokens,
-            "dual_tensor_split": self.dual.TENSOR_SPLIT,
-            "dual_batch_tokens": self.dual.BATCH_TOKENS,
-            "dual_draft_tokens": self.dual.DRAFT_TOKENS,
+            "dual_tensor_split": self.dual.tensor_split,
+            "dual_batch_tokens": self.dual.batch_tokens,
+            "dual_draft_tokens": self.dual.draft_tokens,
             "dual_server_running": self.dual.owned,
             "dual_blocked_by_game": game.active or bool(game.error),
             "dual_ai_limit_gb": 16,
-            "dual_gaming_limit_gb": 5.5,
+            "dual_gaming_limit_gb": self.dual.limits_mib[1] / 1024,
             "dual_last_error": self.dual.last_error,
             "dual_warning": ("El servidor Dual no está activo; vuelve a activarlo manualmente."
                              if self.requested_mode == "dual" and not self.dual.owned
                              else self.dual.last_warning),
-            "dual_reasoning_effort": "xhigh",
+            "dual_reasoning_effort": ("high" if self.dual.profile_id == "qwen4" else "xhigh"),
             "dual_guard_interval_seconds": self.dual.GUARD_INTERVAL_SECONDS,
             "dual_manual_unload_only": True,
             "dual_loaded_models": [{"name": item.name,
@@ -1510,7 +1517,7 @@ class OllamaClient:
                         == self.config.gaming_gpu_uuid.strip().casefold()
                         else "unassigned"
                     ),
-                    "model": self.config.dual_model if dual_running and self.requested_mode == "dual" else None,
+                    "model": self.dual.model if dual_running and self.requested_mode == "dual" else None,
                     "active": bool(dual_running) if self.requested_mode == "dual" else None,
                     "total_gb": round(device.total_vram_mib / 1024, 2),
                     "used_gb": round(device.effective_used_vram_mib / 1024, 2),
@@ -1550,7 +1557,7 @@ class OllamaClient:
         return asdict(selection)
 
     def _dual_selection(self, gpu: GpuSnapshot) -> ModelSelection:
-        return ModelSelection(model=self.config.dual_model, tier="dual", reason="dual_selected",
+        return ModelSelection(model=self.dual.model, tier="dual", reason="dual_selected",
             gpu_free_vram_mib=gpu.free_vram_mib, effective_free_vram_mib=gpu.free_vram_mib,
             reclaimable_large_vram_mib=0, large_required_vram_mib=21 * 1024 + 512,
             game_active=False)
@@ -1774,6 +1781,8 @@ class OllamaClient:
         if is_dual:
             if not self.dual.owned:
                 raise httpx.ConnectError("El servidor Dual no está activo; vuelve a activarlo manualmente.")
+            if self.dual.extra_profile and any(message.get("images") for message in messages):
+                raise RuntimeError("Esta edición Dual solo admite texto. Para imágenes usa el Dual estándar.")
             payload["options"] = self.dual.options()
             payload["keep_alive"] = -1
             # Ollama 0.34 maps native 'high' to Qwen3.8's official xhigh.
