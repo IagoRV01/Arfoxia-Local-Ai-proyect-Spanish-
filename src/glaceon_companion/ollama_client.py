@@ -1709,6 +1709,21 @@ class OllamaClient:
         if self.config.local_ai_paused:
             raise RuntimeError("La IA local está apagada. Pulsa «Activar IA local» para reactivarla.")
 
+    @staticmethod
+    def _text_only_tool_results(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """A capture is still a usable tool result on a text-only model."""
+        return [
+            {
+                **{key: value for key, value in message.items() if key != "images"},
+                "content": str(message.get("content") or "") + (
+                    "\nLa imagen de este resultado está disponible para el usuario, "
+                    "pero este perfil no puede verla. No afirmes que la has inspeccionado "
+                    "ni repitas la captura para intentar verla."
+                ),
+            } if message.get("role") == "tool" and message.get("images") else message
+            for message in messages
+        ]
+
     async def chat(
         self,
         messages: list[dict[str, Any]],
@@ -1727,6 +1742,11 @@ class OllamaClient:
         is_dual = selected.tier == "dual"
         is_power = selected.tier == "power"
         is_gaming_gpu = selected.tier == "gaming_gpu"
+        text_only = is_dual and self.dual.extra_profile is not None
+        if text_only:
+            if any(message.get("images") and message.get("role") != "tool" for message in messages):
+                raise RuntimeError("Esta edición Dual solo admite texto. Para imágenes usa el Dual estándar.")
+            messages = self._text_only_tool_results(messages)
         system = {
             "role": "system",
             "content": build_system_prompt(
@@ -1735,6 +1755,11 @@ class OllamaClient:
                 temporal_context,
             ),
         }
+        if text_only:
+            system["content"] += (
+                "\nEste perfil Dual no ve imágenes. Puedes usar herramientas y entregar sus "
+                "artefactos al usuario, pero no valides el aspecto de una imagen o captura."
+            )
         turn_language = {
             "role": "system",
             "content": build_turn_language_instruction(messages, turn_text),
@@ -1781,8 +1806,6 @@ class OllamaClient:
         if is_dual:
             if not self.dual.owned:
                 raise httpx.ConnectError("El servidor Dual no está activo; vuelve a activarlo manualmente.")
-            if self.dual.extra_profile and any(message.get("images") for message in messages):
-                raise RuntimeError("Esta edición Dual solo admite texto. Para imágenes usa el Dual estándar.")
             payload["options"] = self.dual.options()
             payload["keep_alive"] = -1
             # Ollama 0.34 maps native 'high' to Qwen3.8's official xhigh.

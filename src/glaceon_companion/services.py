@@ -2017,9 +2017,6 @@ class CompanionService:
             message["images"] = [
                 base64.b64encode(prepared.image_bytes).decode("ascii")
             ]
-            message["content"] += (
-                "\nLa captura real está adjunta a este resultado para que puedas verla."
-            )
         return message
 
     def _persistent_tool_attachments(

@@ -8,6 +8,7 @@ import pytest
 from glaceon_companion.actions import ActionResult
 from glaceon_companion.coding_agent import CodingEvidence, enabled, compact_screenshots
 from glaceon_companion.config import CompanionConfig
+from glaceon_companion.dual_profiles import EXTRA_DUAL_PROFILES
 from glaceon_companion.ollama_client import OllamaClient
 from glaceon_companion.dual_gpu import DualGpuRuntime
 from test_dual_gpu import snapshot
@@ -22,6 +23,10 @@ def test_coding_task_only_uses_target_model(text):
     assert enabled(SimpleNamespace(tier='dual',model='qwen3.8:27b-q4_K_M'),text)
     assert not enabled(SimpleNamespace(tier='small',model='qwen3.8:27b-q4_K_M'),text)
     assert not enabled(SimpleNamespace(tier='dual',model='other:27b'),text)
+    for profile in EXTRA_DUAL_PROFILES.values():
+        assert enabled(SimpleNamespace(tier='dual', model=profile.model), text)
+        assert not enabled(SimpleNamespace(tier='small', model=profile.model), text)
+        assert not enabled(SimpleNamespace(tier='dual', model=profile.model + '-unknown'), text)
 
 
 @pytest.mark.parametrize('text', ['Hola', '¿Qué es Python?', 'Explica cómo funciona un compilador',
@@ -56,8 +61,10 @@ def test_screenshot_context_retains_latest_without_mutating_archived_messages():
     assert 'images' not in compact[1] and messages[1]['images']==['old']
 
 
-def test_dual_coding_keeps_extra_high_and_gpu_options_but_more_reasoning_room(monkeypatch):
+@pytest.mark.parametrize("profile", ["standard", *EXTRA_DUAL_PROFILES])
+def test_dual_coding_keeps_gpu_options_and_reasoning_room(monkeypatch, profile):
     client=OllamaClient(CompanionConfig())
+    client.dual.profile_id = profile
     monkeypatch.setattr(DualGpuRuntime,'owned',property(lambda _:True))
     requests=[]
     chunks=[{'message':{'thinking':'x'*9000}}, {'message':{'content':'Working'},'done':True}]
@@ -74,7 +81,46 @@ def test_dual_coding_keeps_extra_high_and_gpu_options_but_more_reasoning_room(mo
     assert 'AGENTE DE CÓDIGO' in payload['messages'][0]['content']
     assert payload['think']=='high' and payload['keep_alive']==-1
     assert payload['options']==client.dual.options()
-    assert payload['options']['num_ctx']==32768 and 'main_gpu' not in payload['options']
+    assert payload['options']['num_ctx']==client.dual.context_tokens and 'main_gpu' not in payload['options']
+
+
+@pytest.mark.parametrize("profile", EXTRA_DUAL_PROFILES)
+@pytest.mark.parametrize("pc_commands", [False, True])
+def test_optional_dual_preserves_tool_schema_permissions_and_capture_result(monkeypatch, profile, pc_commands):
+    client = OllamaClient(CompanionConfig(pc_command_enabled=pc_commands))
+    monkeypatch.setattr(DualGpuRuntime, "owned", property(lambda _: True))
+    requested = {"web_search", "read_file", "file_operation", "take_screenshot",
+                 "run_python", "run_powershell", "finish_task", "ask_user"}
+    messages = [
+        {"role": "user", "content": "Crea una app en Python"},
+        {"role": "assistant", "content": "", "tool_calls": [
+            {"function": {"name": "take_screenshot", "arguments": {}}}
+        ]},
+        {"role": "tool", "tool_name": "take_screenshot", "content": "Captura guardada",
+         "images": ["fixture-image"]},
+    ]
+    payloads = []
+
+    async def generation(_client, _url, payload, **_kw):
+        payloads.append(payload)
+        return {"message": {"content": "Captura guardada; no puedo verla."}}
+
+    monkeypatch.setattr(client, "_chat_generation", generation)
+    for choice in ("standard", profile):
+        client.dual.profile_id = choice
+        asyncio.run(client.chat(messages, "bien", tools=requested,
+                                selection=client._dual_selection(snapshot(client.config))))
+    standard, optional = payloads
+    assert optional["tools"] == standard["tools"]
+    expected_names = requested if pc_commands else requested - {"run_python", "run_powershell"}
+    assert {tool["function"]["name"] for tool in optional["tools"]} == expected_names
+    capture = next(message for message in optional["messages"] if message["role"] == "tool")
+    assert "images" not in capture
+    assert capture["tool_name"] == "take_screenshot"
+    assert "Captura guardada" in capture["content"] and "no puede verla" in capture["content"]
+    assert any(message.get("images") for message in standard["messages"])
+    assert messages[-1]["images"] == ["fixture-image"]
+    assert messages[-1]["content"] == "Captura guardada"
 
 
 def test_coding_work_cannot_finish_after_read_or_failed_tests(tmp_path):
@@ -148,7 +194,8 @@ def test_real_python_tests_fail_then_patch_and_pass_without_model_download(tmp_p
     finally: service.close()
 
 
-def test_coding_can_consult_docs_then_use_local_tools(tmp_path):
+@pytest.mark.parametrize("profile", ["standard", *EXTRA_DUAL_PROFILES])
+def test_coding_can_consult_docs_then_use_local_tools(tmp_path, profile):
     from test_service_tools import FakeSearch
     service=make_service(tmp_path)
     service.config.require_action_password=False
@@ -160,7 +207,9 @@ def test_coding_can_consult_docs_then_use_local_tools(tmp_path):
         call('run_python',{'code':'assert 1 == 1'}),finish(),
     ])
     service.ollama=fake
-    selection=OllamaClient(service.config)._dual_selection(snapshot(service.config))
+    client = OllamaClient(service.config)
+    client.dual.profile_id = profile
+    selection=client._dual_selection(snapshot(service.config))
     async def select(): return selection
     service._select_turn_model=select
     original=service._execute_chat_action

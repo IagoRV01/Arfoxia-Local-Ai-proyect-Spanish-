@@ -6,6 +6,14 @@ y las versiones del proyecto siguen versionado semántico.
 
 ## [Sin publicar]
 
+### Corregido — Herramientas de los perfiles Dual de texto — 2026-12-07
+
+- Qwen 3.8 27B Obliterated y Qwen 4 35B-A3B compacto entran en el
+  mismo flujo de programación y herramientas que Dual estándar, con los
+  permisos y verificaciones existentes. Las capturas siguen disponibles
+  para el usuario; los perfiles de texto reciben su resultado sin intentar
+  interpretar la imagen ni bloquear el resto de la tarea.
+
 ### Añadido — Perfiles de texto para dos GPU — 2026-12-07
 
 - Añade Qwen 3.8 27B Obliterated y Qwen 4 35B-A3B compacto como perfiles

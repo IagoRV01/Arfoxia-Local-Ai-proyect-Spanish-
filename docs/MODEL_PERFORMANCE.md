@@ -128,6 +128,10 @@ el [paquete de Ollama](https://ollama.com/library/qwen4/tags) ocupa unos 36–37
 por encima de los 24 GB de VRAM conjuntos. Obliterated usa el
 [Qwen 3.8 27B Q4_K_M de mradermacher](https://huggingface.co/mradermacher/Qwen3.8-27B-OBLITERATED-GGUF).
 Son conversiones de terceros y no incluyen proyector de imagen en Arfoxia.
+Comparten las herramientas y los permisos del Dual estándar, incluido el
+modo de programación. Pueden tomar y entregar capturas, pero no pueden
+interpretar sus píxeles: para validación visual o adjuntos de imagen, usa
+el Dual estándar.
 
 | Perfil | GGUF | Reparto inicial 16/8 GB | Contexto de Arfoxia | Batch |
 |---|---:|---:|---:|---:|

@@ -2,12 +2,17 @@
 from __future__ import annotations
 import json
 import re
+from .dual_profiles import EXTRA_DUAL_PROFILES
 from .work_tasks import is_work_request
+
+_OPTIONAL_DUAL_MODELS = frozenset(profile.model.casefold() for profile in EXTRA_DUAL_PROFILES.values())
 
 
 def supported(selection) -> bool:
-    return (selection.tier == "dual" and
-        re.match(r"^qwen3\.8:27b(?:$|[-:])", selection.model.casefold()) is not None)
+    if selection.tier != "dual":
+        return False
+    model = selection.model.casefold()
+    return model in _OPTIONAL_DUAL_MODELS or re.match(r"^qwen3\.8:27b(?:$|[-:])", model) is not None
 
 
 def enabled(selection, text: str) -> bool:
@@ -18,7 +23,7 @@ def enabled(selection, text: str) -> bool:
             text, re.I)))
 
 
-PROMPT = """MODO AGENTE DE CÓDIGO · QWEN 27B:
+PROMPT = """MODO AGENTE DE CÓDIGO:
 Resuelve el encargo de programación en el workspace autorizado, no solo escribas código en el chat.
 1. Inspecciona estructura, archivos relevantes, git status y comandos/configuración de pruebas.
    Conserva cambios ajenos. No inicialices repositorios, hagas commits/push ni instales dependencias
