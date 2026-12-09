@@ -6,6 +6,14 @@ y las versiones del proyecto siguen versionado semántico.
 
 ## [Sin publicar]
 
+### Actualizado — Expo 58.1.2 compatible con Expo Go — 2026-12-09
+
+- Actualiza Expo a 58.1.2 estable y alinea expo-file-system 58.0.17,
+  expo-secure-store 58.0.4 y expo-status-bar 58.0.6 con la CLI oficial.
+- Mantiene SDK 58, React Native 0.88.1, los identificadores, las claves
+  de SecureStore y la ruta privada. No modifica el backend ni la
+  aplicación nativa Expo Go instalada en el iPhone.
+
 ### Corregido — Herramientas de los perfiles Dual de texto — 2026-12-07
 
 - Qwen 3.8 27B Obliterated y Qwen 4 35B-A3B compacto entran en el
