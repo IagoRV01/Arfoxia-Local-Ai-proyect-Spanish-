@@ -6,6 +6,13 @@ y las versiones del proyecto siguen versionado semántico.
 
 ## [Sin publicar]
 
+### Actualizado — Parche de compatibilidad Expo 58.1.3 — 2026-12-12
+
+- Actualiza Expo a 58.1.3 estable y alinea React Native 0.88.2,
+  expo-camera 58.0.15 y expo-file-system 58.0.18 con la CLI oficial.
+- Conserva el SDK 58, las claves de SecureStore, los identificadores y la
+  ruta privada. No modifica la aplicación nativa Expo Go ni el backend.
+
 ### Actualizado — Expo 58.1.2 compatible con Expo Go — 2026-12-09
 
 - Actualiza Expo a 58.1.2 estable y alinea expo-file-system 58.0.17,
