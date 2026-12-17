@@ -6,6 +6,14 @@ y las versiones del proyecto siguen versionado semántico.
 
 ## [Sin publicar]
 
+### Mejorado — Qwen 4 Dual a 16.384 tokens — 2026-12-17
+
+- Cambia el reparto de capas de 69/31 a 59/41 para aprovechar más la GPU
+  de 8 GB. Calcula la VRAM por tarjeta con los pesos medidos y las cachés
+  de atención e indexación, sin contar como VRAM las tablas de entrada en RAM.
+- Se mantienen los límites de memoria y las comprobaciones de carga en
+  ambas GPU, sin trasladar capas a la CPU.
+
 ### Mejorado — Gestor de GPU en Windows, web y Expo Go — 2026-12-17
 
 - Separa los perfiles de una y dos GPU en Windows. Las consultas de

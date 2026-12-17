@@ -14,17 +14,28 @@ class DualProfile:
     batch: int
     draft: int
     prediction: int
-    weight_mib: int
-    # Full attention layers × KV heads × head width × K/V × 34/32 bytes (Q8_0).
-    kv_mib_per_1k: float
+    # CUDA buffers in AI/gaming order. Split targets are not byte percentages.
+    weight_mib: tuple[float, float]
+    kv_mib_per_1k: tuple[float, float]
+    overhead_mib: int = 384
+
+    def required_mib(self) -> tuple[float, float]:
+        ai, gaming = self.weight_mib
+        ai_cache, gaming_cache = self.kv_mib_per_1k
+        return (ai + ai_cache * self.context / 1024 + self.overhead_mib,
+                gaming + gaming_cache * self.context / 1024 + self.overhead_mib)
 
 
 EXTRA_DUAL_PROFILES = {
     profile.id: profile for profile in (
         DualProfile("obliterated", "Qwen 3.8 27B Obliterated", "arfoxia-qwen38-obliterated:q4km",
-                    16384, "72,28", 128, 0, 4096, 16033, kv_mib_per_1k=34),
+                    16384, "72,28", 128, 0, 4096, (16033 * .72, 16033 * .28),
+                    kv_mib_per_1k=(34 * .72, 34 * .28)),
+        # Measured 25/15 repeating layers + output on gaming. Input embeddings
+        # stay in CUDA_Host. Include both attention and indexer Q8 caches.
         DualProfile("qwen4", "Qwen 4 35B-A3B · compacto", "arfoxia-qwen4-35b:compact",
-                    16384, "69,31", 64, 0, 2048, 19447, kv_mib_per_1k=10.625),
+                    16384, "59,41", 64, 0, 2048, (10143, 5867),
+                    kv_mib_per_1k=((102 + 25.5) / 16, (68 + 17) / 16), overhead_mib=512),
     )
 }
 

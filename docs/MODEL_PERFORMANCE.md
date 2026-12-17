@@ -136,7 +136,7 @@ el Dual estándar.
 | Perfil | GGUF | Reparto inicial 16/8 GB | Contexto de Arfoxia | Batch |
 |---|---:|---:|---:|---:|
 | Qwen 3.8 27B Obliterated | 15,66 GiB | 72/28 | 16.384 | 128 |
-| Qwen 4 35B-A3B compacto | 18,99 GiB | 69/31 | 16.384 | 64 |
+| Qwen 4 35B-A3B compacto | 18,99 GiB | 59/41 | 16.384 | 64 |
 
 Desde el 17 de diciembre, Qwen 4 y los dos perfiles Qwen 3.5 4B usan
 16.384 tokens de contexto por defecto. Incluyen instrucciones, herramientas,
@@ -144,9 +144,22 @@ historial y salida; no equivalen a 16.384 tokens de respuesta. Las mediciones
 de noviembre del 4B corresponden a la ventana anterior de 4.096 tokens.
 La comprobación previa de Dual estima también la caché KV Q8 de atención
 completa (170 MiB en Qwen 4 y 544 MiB en Obliterated a 16.384 tokens).
+En Qwen 4 se suman 42,5 MiB de caché del indexador.
 
-Los valores son puntos de partida, no resultados de benchmark. Ambos usan
-Flash Attention y caché KV Q8, sin borrador especulativo. Al activar, Arfoxia
+El reparto es un objetivo por capas, no un porcentaje exacto de bytes.
+Con Ollama 0.40.22, Qwen 4 cargó 42/42 capas en GPU, con 10.142,71 MiB
+de pesos en la de 16 GB y 5.866,45 MiB en la de 8 GB. Las tablas de entrada
+(3.261,96 MiB en CUDA_Host) no se descuentan de la VRAM. Con los pesos
+redondeados hacia arriba, ambas cachés y 512 MiB de margen por tarjeta,
+Arfoxia requiere 10.783 y 6.464 MiB disponibles, respectivamente. El
+límite de 7.168 MiB de la segunda tarjeta incluye el escritorio.
+
+Prueba local con el modelo ya caliente: recuperó correctamente una clave
+al inicio de 16.360 tokens de entrada (12,77 s de lectura y 0,22 s para
+9 tokens de salida). Es una prueba de contexto, no de velocidad sostenida.
+
+Ambos perfiles usan Flash Attention y caché KV Q8, sin borrador especulativo.
+Al activar, Arfoxia
 comprueba el espacio libre, la residencia de las capas en GPU y el uso de
 las dos tarjetas; si falla, no conserva el modelo cargado. No se activan
 durante un juego. Descarga los modelos desde Arfoxia antes de jugar.
