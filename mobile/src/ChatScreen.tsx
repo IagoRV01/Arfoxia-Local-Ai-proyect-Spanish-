@@ -1193,20 +1193,23 @@ export function ChatScreen({
             !entries.length && styles.emptyMessages,
           ]}
           ItemSeparatorComponent={() => <View style={styles.messageGap} />}
+          // FlatList injects the inverse transform and onLayout into this root View.
           ListEmptyComponent={
-            <EmptyState
-              icon="✦"
-              title={
-                selectedConversation
-                  ? 'Empieza este chat'
-                  : 'Crea una conversación'
-              }
-              detail={
-                selectedConversation
-                  ? 'Escribe un mensaje, envía un archivo o pide una investigación.'
-                  : 'Pulsa el botón + para crear tu primer chat con Arfoxia.'
-              }
-            />
+            <View>
+              <EmptyState
+                icon="✦"
+                title={
+                  selectedConversation
+                    ? 'Empieza este chat'
+                    : 'Crea una conversación'
+                }
+                detail={
+                  selectedConversation
+                    ? 'Escribe un mensaje, envía un archivo o pide una investigación.'
+                    : 'Pulsa el botón + para crear tu primer chat con Arfoxia.'
+                }
+              />
+            </View>
           }
           ListFooterComponent={
             hasMore ? (

@@ -6,6 +6,12 @@ y las versiones del proyecto siguen versionado semántico.
 
 ## [Sin publicar]
 
+### Corregido — Chat vacío en Expo Go — 2026-12-17
+
+- Los avisos «Empieza este chat» y «Crea una conversación» se muestran
+  al derecho y con la estrella en azul claro sobre el fondo oscuro.
+  Los chats con historial siguen abriéndose en el último mensaje.
+
 ### Mejorado — Qwen 4 Dual a 16.384 tokens — 2026-12-17
 
 - Cambia el reparto de capas de 69/31 a 59/41 para aprovechar más la GPU

@@ -468,6 +468,7 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   emptyIcon: {
+    color: colors.ice,
     fontSize: 31,
   },
   emptyTitle: {

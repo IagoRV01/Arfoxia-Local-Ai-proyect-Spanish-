@@ -45,6 +45,14 @@ test('inverted history starts at the latest item without guessing variable messa
   assert.match(text, /messages:\s*\{\s*flexGrow: 1,\s*justifyContent: 'flex-start'/);
 });
 
+test('empty chats give FlatList a native root for its counter-transform and layout', () => {
+  const empty = prop('ListEmptyComponent')!;
+  assert.match(empty, /^\{\s*<View>\s*<EmptyState\b/);
+  assert.match(empty, /Empieza este chat/);
+  assert.match(empty, /Crea una conversación/);
+  assert.doesNotMatch(empty, /scaleY|rotate/);
+});
+
 test('older pages stay above the latest message and preserve canonical order', () => {
   const current = [message('3'), message('4')];
   const merged = mergeMessages(current, [message('1'), message('2')], 'prepend');
