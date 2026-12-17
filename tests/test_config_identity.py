@@ -28,7 +28,7 @@ def test_identity_defaults_are_arfoxia_male_and_trilingual():
     assert config.gaming_gpu_uuid == "GPU-a068595b-3e42-ee40-6292-5572abbbdc72"
     assert config.gaming_gpu_model == "qwen3.5:4b"
     assert config.gaming_gpu_ollama_url == "http://127.0.0.1:11435"
-    assert config.gaming_gpu_context_tokens == 4096
+    assert config.context_tokens == config.gaming_gpu_context_tokens == 16384
     assert config.gaming_gpu_keep_alive == "-1"
     assert config.power_secondary_gpu_limit_gb == 2.0
     assert config.mobile_dev_server_enabled is True
@@ -75,12 +75,35 @@ def test_legacy_glaceon_name_is_migrated_to_arfoxia(tmp_path):
     )
     assert persisted["gaming_gpu_model"] == "qwen3.5:4b"
     assert persisted["gaming_gpu_ollama_url"] == "http://127.0.0.1:11435"
-    assert persisted["gaming_gpu_context_tokens"] == 4096
+    assert persisted["context_tokens"] == persisted["gaming_gpu_context_tokens"] == 16384
     assert persisted["gaming_gpu_keep_alive"] == "-1"
     assert persisted["power_secondary_gpu_limit_gb"] == 2.0
     assert persisted["mobile_dev_server_enabled"] is True
     assert persisted["mobile_dev_server_port"] == 8081
     assert persisted["mobile_dev_server_host"] == "pciagorv.tail122075.ts.net"
+
+
+def test_legacy_4b_context_increases_once_without_resuming_ai(tmp_path):
+    store = ConfigStore(tmp_path)
+    store.path.write_text(json.dumps({
+        "context_tokens": 4096, "gaming_gpu_context_tokens": 4096, "local_ai_paused": True,
+    }), encoding="utf-8")
+    migrated = store.load()
+    assert migrated.context_tokens == migrated.gaming_gpu_context_tokens == 16384
+    assert migrated.local_ai_paused
+    migrated.context_tokens = 4096
+    store.save(migrated)
+    assert store.load().context_tokens == 4096
+
+
+def test_context_migration_respects_custom_models_and_windows(tmp_path):
+    store = ConfigStore(tmp_path)
+    store.path.write_text(json.dumps({
+        "model": "custom:4b", "context_tokens": 4096, "gaming_gpu_context_tokens": 24576,
+    }), encoding="utf-8")
+    config = store.load()
+    assert config.context_tokens == 4096
+    assert config.gaming_gpu_context_tokens == 24576
 
 
 def test_migration_preserves_an_existing_custom_name(tmp_path):

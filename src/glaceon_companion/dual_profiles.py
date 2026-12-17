@@ -14,15 +14,17 @@ class DualProfile:
     batch: int
     draft: int
     prediction: int
-    weight_mib: int = 0
+    weight_mib: int
+    # Full attention layers × KV heads × head width × K/V × 34/32 bytes (Q8_0).
+    kv_mib_per_1k: float
 
 
 EXTRA_DUAL_PROFILES = {
     profile.id: profile for profile in (
         DualProfile("obliterated", "Qwen 3.8 27B Obliterated", "arfoxia-qwen38-obliterated:q4km",
-                    16384, "72,28", 128, 0, 4096, 16033),
+                    16384, "72,28", 128, 0, 4096, 16033, kv_mib_per_1k=34),
         DualProfile("qwen4", "Qwen 4 35B-A3B · compacto", "arfoxia-qwen4-35b:compact",
-                    4096, "69,31", 64, 0, 2048, 19447),
+                    16384, "69,31", 64, 0, 2048, 19447, kv_mib_per_1k=10.625),
     )
 }
 

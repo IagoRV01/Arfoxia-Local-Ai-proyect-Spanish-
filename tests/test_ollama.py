@@ -48,6 +48,7 @@ def test_final_tool_reply_explicitly_closes_workflow(monkeypatch):
     asyncio.run(OllamaClient(CompanionConfig()).chat([
         {"role": "user", "content": "Calcula"}, {"role": "tool", "content": "Resultado: 4"}], "bien", tools=False))
     assert "tools" not in requests[0]
+    assert requests[0]["options"]["num_ctx"] == 16384
     assert "No emitas más llamadas" in requests[0]["messages"][0]["content"]
     assert [message["role"] for message in requests[0]["messages"]] == ["system", "user", "tool"]
 
@@ -378,7 +379,7 @@ def test_gaming_gpu_turn_uses_isolated_server_and_forces_full_offload(monkeypatc
 
     assert captured["url"] == "http://127.0.0.1:11435/api/chat"
     assert captured["payload"]["model"] == "qwen3.5:4b"
-    assert captured["payload"]["options"]["num_ctx"] == 4096
+    assert captured["payload"]["options"]["num_ctx"] == 16384
     assert captured["payload"]["options"]["num_gpu"] == 999
     assert captured["payload"]["options"]["main_gpu"] == 0
     assert captured["payload"]["keep_alive"] == -1

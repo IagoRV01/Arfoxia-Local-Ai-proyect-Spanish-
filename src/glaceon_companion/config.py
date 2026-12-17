@@ -13,6 +13,7 @@ from typing import Any
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
+SMALL_CONTEXT_TOKENS = 16384
 _SUNSHINE_DPAPI_ENTROPY = b"Arfoxia Sunshine credentials v1"
 
 
@@ -151,12 +152,13 @@ class CompanionConfig:
     gaming_gpu_uuid: str = "GPU-a068595b-3e42-ee40-6292-5572abbbdc72"
     gaming_gpu_model: str = "qwen3.5:4b"
     gaming_gpu_ollama_url: str = "http://127.0.0.1:11435"
-    gaming_gpu_context_tokens: int = 4096
+    gaming_gpu_context_tokens: int = SMALL_CONTEXT_TOKENS
     gaming_gpu_keep_alive: str = "-1"
     gaming_gpu_server_start_timeout_seconds: float = 30.0
     power_secondary_gpu_limit_gb: float = 2.0
     ollama_url: str = "http://127.0.0.1:11434"
-    context_tokens: int = 4096
+    context_tokens: int = SMALL_CONTEXT_TOKENS
+    context_defaults_version: int = 1
     large_context_tokens: int = 32768
     keep_alive: str = "5m"
     large_keep_alive: str = "-1"
@@ -360,6 +362,18 @@ class ConfigStore:
             key: AppEntry(**value) for key, value in raw.get("apps", {}).items()
         }
         default_config = CompanionConfig.defaults()
+        if raw.get("context_defaults_version", 0) == 0:
+            # Upgrade only the old stock 4B presets, once. A later manual
+            # choice of 4096 (or a different model) must remain untouched.
+            for model_key, context_key in (
+                ("model", "context_tokens"),
+                ("gaming_gpu_model", "gaming_gpu_context_tokens"),
+            ):
+                stock_model = getattr(default_config, model_key)
+                if raw.get(model_key, stock_model) == stock_model and raw.get(context_key) == 4096:
+                    raw[context_key] = SMALL_CONTEXT_TOKENS
+            raw["context_defaults_version"] = default_config.context_defaults_version
+            migrated = True
         for key, entry in default_config.apps.items():
             if key not in configured_apps:
                 configured_apps[key] = entry

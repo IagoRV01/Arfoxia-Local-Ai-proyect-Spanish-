@@ -6,6 +6,15 @@ y las versiones del proyecto siguen versionado semántico.
 
 ## [Sin publicar]
 
+### Actualizado — Contexto de la IA local — 2026-12-17
+
+- Amplía de 4.096 a 16.384 tokens el contexto de Qwen 4 35B-A3B Dual y de
+  Qwen 3.5 4B en ambas GPU individuales. Migra una sola vez los valores
+  anteriores del 4B sin cambiar otros modelos, ajustes personalizados ni la pausa.
+- La comprobación previa de los perfiles Dual de texto incluye una estimación
+  de la caché KV sin elevar los límites de VRAM ni cambiar el reparto de capas.
+- El gestor de GPU identifica el perfil Dual activo y su ventana de contexto.
+
 ### Actualizado — Parche de compatibilidad Expo 58.1.4 — 2026-12-17
 
 - Actualiza Expo a 58.1.4 estable y comprueba la alineación con la CLI

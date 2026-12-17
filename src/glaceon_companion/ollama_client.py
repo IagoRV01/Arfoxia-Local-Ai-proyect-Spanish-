@@ -15,7 +15,7 @@ from typing import Any
 import httpx
 import psutil
 
-from .config import CompanionConfig
+from .config import CompanionConfig, SMALL_CONTEXT_TOKENS
 from .dual_gpu import DualGpuRuntime
 from .dual_profiles import EXTRA_DUAL_PROFILES
 from .coding_agent import PROMPT as CODING_PROMPT, enabled as coding_agent_enabled, supported as coding_agent_supported
@@ -1564,7 +1564,7 @@ class OllamaClient:
 
     @staticmethod
     def _bounded_context(value: Any, *, large: bool) -> int:
-        fallback = 32768 if large else 4096
+        fallback = 32768 if large else SMALL_CONTEXT_TOKENS
         try:
             parsed = int(value)
         except (TypeError, ValueError):

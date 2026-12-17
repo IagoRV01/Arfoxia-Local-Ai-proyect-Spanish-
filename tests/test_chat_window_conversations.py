@@ -78,6 +78,9 @@ def test_gpu_manager_dual_button_is_manual_and_game_gated(app):
         assert "Dual Extra High activo" in dialog.state_label.text()
         assert "20 s" in dialog.state_label.text()
         assert "manualmente" in dialog.state_label.text()
+        dialog._on_mode_ready({"requested_mode": "dual", "dual_profile": "qwen4",
+                               "dual_context_tokens": 16384, "gpus": []})
+        assert "Dual Qwen 4 activo · 16.384 tokens" in dialog.state_label.text()
         dialog._on_mode_ready({"requested_mode": "normal", "dual_model_installed": True,
                               "game": {"active": True}, "gpus": []})
         assert not dialog.dual_button.isEnabled()

@@ -98,9 +98,10 @@ class DualGpuRuntime:
             devices = self.devices(snapshot)
         except RuntimeError as exc:
             return str(exc)
+        kv_mib = profile.kv_mib_per_1k * self.context_tokens / 1024
         for device, limit, share in zip(devices, self.limits_mib, profile.split.split(",")):
             free = min(device.free_vram_mib, limit - device.effective_used_vram_mib)
-            required = profile.weight_mib * int(share) / 100 + 384
+            required = (profile.weight_mib + kv_mib) * int(share) / 100 + 384
             if free < required:
                 return (f"VRAM insuficiente para {profile.label} en la GPU {device.index}: "
                         f"{free} MiB libres dentro del límite, hace falta un margen de "

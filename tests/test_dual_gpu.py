@@ -68,7 +68,7 @@ def test_dual_options_cannot_force_single_gpu_or_unbounded_context():
 
 
 @pytest.mark.parametrize("name,split,context", [
-    ("obliterated", "72,28", 16384), ("qwen4", "69,31", 4096),
+    ("obliterated", "72,28", 16384), ("qwen4", "69,31", 16384),
 ])
 def test_optional_dual_profiles_use_separate_store_and_gpu_limits(tmp_path, name, split, context):
     profile = EXTRA_DUAL_PROFILES[name]
@@ -95,6 +95,41 @@ def test_optional_dual_profiles_use_separate_store_and_gpu_limits(tmp_path, name
     runtime.profile_id = "standard"
     assert runtime.environment(snapshot(runtime.config))["OLLAMA_MODELS"] != str(store)
     assert runtime.limits_mib[1] == 5632
+
+
+def test_qwen4_preflight_reserves_space_for_16k_cache():
+    runtime = DualGpuRuntime(CompanionConfig(), None)
+    runtime.profile_id = "qwen4"
+    # 6,438 MiB inside the secondary cap fits weights + overhead, not the KV.
+    assert runtime.capacity_error(snapshot(runtime.config, ai_used=300, gaming_used=730))
+    assert not runtime.capacity_error(snapshot(runtime.config, ai_used=300, gaming_used=600))
+
+
+def test_qwen4_preload_and_chat_request_same_expanded_context(monkeypatch):
+    client = OllamaClient(CompanionConfig())
+    client.dual.profile_id = "qwen4"
+    monkeypatch.setattr(DualGpuRuntime, "owned", property(lambda _: True))
+    monkeypatch.setattr(client.dual, "guard", lambda: "")
+    monkeypatch.setattr(client.dual, "cpu_offload_error", lambda: "")
+    requests = {}
+
+    def respond(request):
+        if request.url.path == "/api/ps":
+            return httpx.Response(200, json={"models": [
+                {"name": client.dual.model, "size": 10000, "size_vram": 10000}
+            ]})
+        requests[request.url.path] = json.loads(request.content)
+        return httpx.Response(200, json={"done": True, "message": {"content": "OK"}})
+
+    original = httpx.AsyncClient
+    transport = httpx.MockTransport(respond)
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: original(transport=transport, **kw))
+    asyncio.run(client.dual.preload())
+    asyncio.run(client.chat([{"role": "user", "content": "Hola"}], "bien",
+                            selection=client._dual_selection(snapshot(client.config))))
+    assert requests["/api/generate"]["options"] == requests["/api/chat"]["options"]
+    assert requests["/api/chat"]["options"]["num_ctx"] == 16384
+    assert requests["/api/chat"]["model"] == EXTRA_DUAL_PROFILES["qwen4"].model
 
 
 @pytest.mark.parametrize("gaming_delta", [64, 4096])

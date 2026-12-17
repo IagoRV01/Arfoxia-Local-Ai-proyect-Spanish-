@@ -2468,8 +2468,13 @@ class GpuManagerDialog(QDialog):
         if self.last_status.get("ai_paused"):
             self.state_label.setText("IA apagada para jugar. Selecciona un perfil para reactivarla; la mascota sigue funcionando.")
         elif mode == "dual":
+            label = {"standard": "Dual Extra High", "qwen4": "Dual Qwen 4",
+                     "obliterated": "Dual Obliterated"}.get(
+                         self.last_status.get("dual_profile", "standard"), "Dual")
+            context = self.last_status.get("dual_context_tokens")
+            window = f" · {context:,} tokens".replace(",", ".") if isinstance(context, int) else ""
             self.state_label.setText(str(self.last_status.get("dual_warning") or
-                "Dual activo. Avisos cada 20 s; libera la VRAM manualmente antes de jugar."))
+                f"{label} activo{window}. Avisos cada 20 s; libera la VRAM manualmente antes de jugar."))
         elif mode == "gaming_gpu":
             self.state_label.setText(
                 "Modelo pequeño activo exclusivamente en la GPU de 8 GB."

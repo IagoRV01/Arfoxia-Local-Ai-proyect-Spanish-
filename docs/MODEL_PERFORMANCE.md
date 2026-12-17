@@ -136,7 +136,14 @@ el Dual estándar.
 | Perfil | GGUF | Reparto inicial 16/8 GB | Contexto de Arfoxia | Batch |
 |---|---:|---:|---:|---:|
 | Qwen 3.8 27B Obliterated | 15,66 GiB | 72/28 | 16.384 | 128 |
-| Qwen 4 35B-A3B compacto | 18,99 GiB | 69/31 | 4.096 | 64 |
+| Qwen 4 35B-A3B compacto | 18,99 GiB | 69/31 | 16.384 | 64 |
+
+Desde el 17 de diciembre, Qwen 4 y los dos perfiles Qwen 3.5 4B usan
+16.384 tokens de contexto por defecto. Incluyen instrucciones, herramientas,
+historial y salida; no equivalen a 16.384 tokens de respuesta. Las mediciones
+de noviembre del 4B corresponden a la ventana anterior de 4.096 tokens.
+La comprobación previa de Dual estima también la caché KV Q8 de atención
+completa (170 MiB en Qwen 4 y 544 MiB en Obliterated a 16.384 tokens).
 
 Los valores son puntos de partida, no resultados de benchmark. Ambos usan
 Flash Attention y caché KV Q8, sin borrador especulativo. Al activar, Arfoxia
