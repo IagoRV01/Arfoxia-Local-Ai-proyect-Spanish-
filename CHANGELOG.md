@@ -6,6 +6,13 @@ y las versiones del proyecto siguen versionado semántico.
 
 ## [Sin publicar]
 
+### Actualizado — Parche de compatibilidad Expo 58.1.4 — 2026-12-17
+
+- Actualiza Expo a 58.1.4 estable y comprueba la alineación con la CLI
+  oficial. Conserva el SDK 58, React Native 0.88.2 y SecureStore 58.0.4.
+- Mantiene los identificadores, las claves de emparejamiento y la ruta
+  privada. No modifica la aplicación nativa Expo Go ni el backend.
+
 ### Actualizado — Parche de compatibilidad Expo 58.1.3 — 2026-12-12
 
 - Actualiza Expo a 58.1.3 estable y alinea React Native 0.88.2,
