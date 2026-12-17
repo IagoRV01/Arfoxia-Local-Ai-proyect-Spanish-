@@ -570,6 +570,130 @@ function setChatBusy(busy) {
   renderAttachments();
 }
 
+function setupGpuPanel() {
+  const panel = $("#gpu-panel");
+  const buttons = $$("[data-profile]");
+  const off = $("#gpu-unload");
+  const refreshButton = $("#gpu-refresh");
+  const message = $("#gpu-state");
+  const error = $("#gpu-error");
+  let busy = false;
+  let sequence = 0;
+  let reading = false;
+  for (const button of buttons) button.dataset.label = button.textContent;
+
+  function render(status) {
+    const game = status.game || {};
+    const blocked = game.active || game.error || status.dual_blocked_by_game;
+    const extras = status.dual_profiles || [];
+    const selected = status.requested_mode === "dual"
+      ? (status.dual_profile === "standard" ? "dual" : status.dual_profile || "dual")
+      : status.requested_mode;
+    const contexts = {
+      normal: status.large_context_tokens, gaming_gpu: status.gaming_gpu_context_tokens,
+      power: status.power_context_tokens, dual: status.standard_dual_context_tokens,
+    };
+    const unavailable = {
+      gaming_gpu: blocked || status.gaming_gpu_blocked_by_game ||
+        status.gaming_gpu_model_installed === false ||
+        (status.gaming_gpu_server_running && status.gaming_gpu_server_owned === false),
+      normal: status.large_model_installed === false && status.small_model_installed === false,
+      power: status.power_model_installed === false,
+      dual: blocked || !status.dual_model_installed,
+    };
+    for (const button of buttons) {
+      const key = button.dataset.profile;
+      const extra = extras.find(row => row.id === key);
+      const active = !status.ai_paused && key === selected &&
+        !(status.requested_mode === "dual" && status.dual_server_running === false);
+      const missing = key in unavailable ? unavailable[key] : blocked || !extra || !extra.installed;
+      const context = extra ? extra.context_tokens : contexts[key];
+      const detail = active ? "Activo" : missing ? "No disponible" :
+        context ? context.toLocaleString("es-ES") + " tokens" : "Activar";
+      button.textContent = button.dataset.label + "\n" + detail;
+      button.disabled = Boolean(status.switching || active || missing);
+      button.setAttribute("aria-pressed", String(active));
+    }
+    off.disabled = Boolean(status.ai_paused || status.switching);
+    message.textContent = status.switching ? "Cambiando de perfil…" :
+      status.ai_paused ? "IA apagada · elige un perfil para reactivarla" :
+      "Perfil seleccionado: " + (status.model || selected);
+    $("#gpu-warning").textContent = [
+      blocked && "GPU de juego bloqueada hasta comprobar que está libre.",
+      status.dual_warning,
+      ...extras.filter(row => row.installed && row.capacity_warning)
+        .map(row => row.label + ": " + row.capacity_warning),
+    ].filter(Boolean).join("\n");
+    const readings = $("#gpu-readings");
+    readings.textContent = "";
+    for (const gpu of status.gpus || []) {
+      const row = document.createElement("div");
+      const role = gpu.role === "ai" ? "IA" : gpu.role === "gaming" ? "Juego" : "GPU " + gpu.index;
+      row.textContent = role + " · " + gpu.free_gb + " GB libres de " + gpu.total_gb +
+        " · " + (gpu.temperature_c || "—") + " °C";
+      const bar = document.createElement("progress");
+      bar.max = gpu.total_gb || 1;
+      bar.value = gpu.used_gb || 0;
+      bar.setAttribute("aria-label", "VRAM usada · " + role);
+      row.appendChild(bar);
+      readings.appendChild(row);
+    }
+  }
+
+  async function read(manual = false) {
+    if (!panel.open || busy || reading || document.hidden) return;
+    const request = ++sequence;
+    reading = true;
+    refreshButton.disabled = true;
+    if (manual) error.textContent = "";
+    try {
+      const status = await (await api("/api/model/status")).json();
+      if (request === sequence) render(status);
+    } catch (reason) {
+      if (request === sequence) message.textContent = "No se pudo actualizar: " + reason.message;
+    } finally {
+      reading = false;
+      refreshButton.disabled = busy;
+    }
+  }
+
+  async function change(button) {
+    if (busy || button.disabled) return;
+    if (button === off && !window.confirm("¿Apagar la IA y liberar sus modelos de la VRAM?")) return;
+    busy = true;
+    sequence++;
+    error.textContent = "";
+    const key = button.dataset.profile;
+    message.textContent = button === off ? "Liberando VRAM…" : "Activando " + button.dataset.label + "…";
+    button.setAttribute("aria-busy", "true");
+    for (const item of [...buttons, off, refreshButton]) item.disabled = true;
+    try {
+      if (button === off) {
+        await api("/api/model/unload", { method: "POST" });
+        render(await (await api("/api/model/status")).json());
+      } else {
+        const body = ["qwen4", "obliterated"].includes(key)
+          ? { mode: "dual", dual_profile: key } : { mode: key };
+        render(await (await api("/api/model/mode", { method: "POST", body })).json());
+      }
+    } catch (reason) {
+      error.textContent = reason.message;
+      message.textContent = "Verificando el estado…";
+      busy = false;
+      await read();
+    } finally {
+      busy = false;
+      button.removeAttribute("aria-busy");
+      refreshButton.disabled = reading;
+    }
+  }
+  for (const button of [...buttons, off]) button.addEventListener("click", () => change(button));
+  refreshButton.addEventListener("click", () => read(true));
+  panel.addEventListener("toggle", () => read());
+  setInterval(() => read(), 8000);
+  read();
+}
+
 async function main() {
   readToken();
   if (!state.token) {
@@ -577,6 +701,7 @@ async function main() {
     $("#pairing").classList.remove("hidden");
     return;
   }
+  setupGpuPanel();
   $$('[data-interaction]').forEach((button) => button.addEventListener("click", () => interact(button.dataset.interaction).catch(showError)));
   $$('[data-action]').forEach((button) => button.addEventListener("click", () => executeAction(button.dataset.action).catch(showError)));
   $$('[data-open]').forEach((button) => button.addEventListener("click", () => executeAction("open_app", { app: button.dataset.open }).catch(showError)));
@@ -694,7 +819,7 @@ function showStartupError(error) {
 
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker
-    .register("/sw.js?v=11", { scope: "/" })
+    .register("/sw.js?v=12", { scope: "/" })
     .then((registration) => registration.update())
     .catch(() => {});
 }

@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
+  AppState,
+  Pressable,
   RefreshControl,
   StyleSheet,
   Text,
@@ -111,6 +113,11 @@ function LocalSystemScreen({ api, onUnauthorized }: Props) {
   const [pc, setPc] = useState<PcStatus | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [busyAction, setBusyAction] = useState('');
+  const operation = useRef(false);
+  const revision = useRef(0);
+  const polling = useRef(false);
+  const refreshingModel = useRef(false);
+  const [actionError, setActionError] = useState({ key: '', message: '' });
   const [error, setError] = useState('');
   const [screenshotId, setScreenshotId] = useState<string | null>(null);
 
@@ -130,65 +137,90 @@ function LocalSystemScreen({ api, onUnauthorized }: Props) {
   );
 
   const refresh = useCallback(async () => {
+    if (operation.current) return;
+    const request = ++revision.current;
+    refreshingModel.current = true;
     setRefreshing(true);
     setError('');
-    const [modelResult, pcResult] = await Promise.allSettled([
-      api.modelStatus(),
-      api.pcStatus(),
+    const failed = (reason: unknown) => {
+      if (request === revision.current) handleError(reason);
+    };
+    await Promise.all([
+      api.modelStatus().then(status => {
+        if (request !== revision.current) return;
+        setModel(status);
+        if (status.error) setError(status.error);
+      }).catch(failed),
+      api.pcStatus().then(({ status, result }) => {
+        if (request !== revision.current) return;
+        setPc(status);
+        if (!result.success) setError(result.message);
+      }).catch(failed),
     ]);
-    if (modelResult.status === 'fulfilled') {
-      setModel(modelResult.value);
-      if (modelResult.value.error) {
-        setError(modelResult.value.error);
-      }
-    } else {
-      handleError(modelResult.reason);
+    if (request === revision.current) {
+      refreshingModel.current = false;
+      setRefreshing(false);
     }
-    if (pcResult.status === 'fulfilled') {
-      setPc(pcResult.value.status);
-      if (!pcResult.value.result.success) {
-        setError(pcResult.value.result.message);
-      }
-    } else {
-      handleError(pcResult.reason);
-    }
-    setRefreshing(false);
   }, [api, handleError]);
 
   useEffect(() => {
     void refresh();
-  }, [refresh]);
+    const poll = async () => {
+      if (AppState.currentState !== 'active' || operation.current || polling.current || refreshingModel.current) return;
+      const request = revision.current;
+      polling.current = true;
+      try {
+        const status = await api.modelStatus();
+        if (request === revision.current) setModel(status);
+      } catch (reason) {
+        if (request === revision.current) handleError(reason);
+      } finally {
+        polling.current = false;
+      }
+    };
+    const timer = setInterval(poll, 8000);
+    return () => {
+      clearInterval(timer);
+      revision.current++;
+    };
+  }, [api, refresh, handleError]);
+
+  const begin = (key: string) => {
+    if (operation.current) return false;
+    operation.current = true;
+    revision.current++;
+    refreshingModel.current = false;
+    setRefreshing(false);
+    setBusyAction(key);
+    setActionError({ key: '', message: '' });
+    setError('');
+    return true;
+  };
+  const finish = () => {
+    operation.current = false;
+    setBusyAction('');
+  };
 
   const switchModelMode = useCallback(
     async (targetMode: RequestedModelMode, profile: DualProfileId = 'standard') => {
-      if (isModelModeActive(model, targetMode, profile)) {
-        return;
-      }
-      setBusyAction(modelBusyKey(targetMode, profile));
-      setError('');
+      const key = modelBusyKey(targetMode, profile);
+      if (!model || model.switching || isModelModeActive(model, targetMode, profile) || !begin(key)) return;
       try {
         const result = await api.setModelMode(targetMode, profile);
         setModel(result);
-        if (result.error) {
-          setError(result.error);
-        }
-        const pcResult = await api.pcStatus();
-        setPc(pcResult.status);
-        if (!pcResult.result.success) {
-          setError(pcResult.result.message);
-        }
+        if (result.error) setActionError({ key, message: result.error });
       } catch (reason) {
+        setActionError({ key, message: reason instanceof Error ? reason.message : 'No se pudo cambiar de perfil.' });
         handleError(reason);
       } finally {
-        setBusyAction('');
+        finish();
       }
     },
     [api, handleError, model],
   );
 
   const screenshot = useCallback(async () => {
-    setBusyAction('screenshot');
-    setError('');
+    if (!begin('screenshot')) return;
     try {
       const result = await api.action('take_screenshot');
       if (!result.success) {
@@ -202,14 +234,13 @@ function LocalSystemScreen({ api, onUnauthorized }: Props) {
     } catch (reason) {
       handleError(reason);
     } finally {
-      setBusyAction('');
+      finish();
     }
   }, [api, handleError]);
 
   const openApp = useCallback(
     async (app: string, label: string) => {
-      setBusyAction(app);
-      setError('');
+      if (!begin(app)) return;
       try {
         const result = await api.action('open_app', { app });
         if (result.requires_authorization) {
@@ -225,7 +256,7 @@ function LocalSystemScreen({ api, onUnauthorized }: Props) {
       } catch (reason) {
         handleError(reason);
       } finally {
-        setBusyAction('');
+        finish();
       }
     },
     [api, handleError],
@@ -240,7 +271,7 @@ function LocalSystemScreen({ api, onUnauthorized }: Props) {
         {
           text: 'Liberar',
           onPress: () => {
-            setBusyAction('unload');
+            if (!begin('unload')) return;
             void api
               .unloadModel()
               .then(() => {
@@ -248,15 +279,15 @@ function LocalSystemScreen({ api, onUnauthorized }: Props) {
                   'VRAM liberada',
                   'IA apagada. Pulsa «Activar IA local» o selecciona un perfil para volver a hablar.',
                 );
-                return refresh();
+                return api.modelStatus().then(setModel);
               })
               .catch(handleError)
-              .finally(() => setBusyAction(''));
+              .finally(finish);
           },
         },
       ],
     );
-  }, [api, handleError, refresh]);
+  }, [api, handleError]);
 
   const gpus = useMemo(() => displayGpus(model, pc), [model, pc]);
   const currentMode = requestedModelMode(model);
@@ -315,14 +346,14 @@ function LocalSystemScreen({ api, onUnauthorized }: Props) {
         </View>
         <StatusPill
           label={
-            model?.game?.active
+            !model ? 'Conectando' : model.game?.active
               ? 'Jugando'
               : gameProbeFailed
                 ? 'Comprobación pendiente'
                 : 'Disponible'
           }
           tone={
-            model?.game?.active || gameProbeFailed ? 'warning' : 'success'
+            !model ? 'neutral' : model.game?.active || gameProbeFailed ? 'warning' : 'success'
           }
         />
       </View>
@@ -379,7 +410,20 @@ function LocalSystemScreen({ api, onUnauthorized }: Props) {
           </Text>
         ) : null}
 
-        <Text style={styles.subsectionLabel}>Perfil de ejecución</Text>
+        <View style={styles.gpuSummary}>
+          {gpus.map(gpu => (
+            <View key={gpu.uuid || gpu.index} style={styles.gpuSummaryItem}>
+              <Text style={styles.currentModelLabel}>{gpuRoleLabel(gpu.role, gpu.index)}</Text>
+              <Text style={styles.modelName}>{gpu.free_vram_gb.toFixed(1)} GB libres</Text>
+              <View style={styles.summaryTrack}>
+                <View style={{ backgroundColor: colors.ice, height: 5,
+                  width: `${Math.min(100, 100 * gpu.used_vram_gb / (gpu.total_vram_gb || 1))}%` }} />
+              </View>
+              <Text style={styles.currentModelMeta}>Uso {gpu.utilization_percent}% · {gpu.temperature_c || '—'} °C</Text>
+            </View>
+          ))}
+        </View>
+        <Text style={styles.subsectionLabel}>Toca un perfil para activarlo</Text>
         <View style={styles.modeList}>
           {MODEL_MODES.map((mode) => (
             <ModeOption
@@ -387,6 +431,7 @@ function LocalSystemScreen({ api, onUnauthorized }: Props) {
               mode={mode}
               status={model}
               active={isModelModeActive(model, mode)}
+              failure={actionError.key === modelBusyKey(mode) ? actionError.message : ''}
               busy={
                 busyAction === modelBusyKey(mode) ||
                 Boolean(!busyAction && model?.switching && model.switching_to === mode)
@@ -408,6 +453,7 @@ function LocalSystemScreen({ api, onUnauthorized }: Props) {
               status={model}
               active={isModelModeActive(model, 'dual', profile.id)}
               busy={busyAction === modelBusyKey('dual', profile.id)}
+              failure={actionError.key === modelBusyKey('dual', profile.id) ? actionError.message : ''}
               disabled={Boolean(busyAction || model.switching || dualBlocked(model) || !profile.installed)}
               onPress={() => void switchModelMode('dual', profile.id)}
             />
@@ -418,7 +464,7 @@ function LocalSystemScreen({ api, onUnauthorized }: Props) {
           label={model?.ai_paused ? 'Activar IA local' : 'Apagar IA · liberar todos los modelos'}
           variant="ghost"
           busy={busyAction === 'unload'}
-          disabled={Boolean(busyAction) || Boolean(model?.switching)}
+          disabled={!model || Boolean(busyAction) || Boolean(model.switching)}
           onPress={model?.ai_paused ? () => void switchModelMode('normal') : unload}
         />
       </Card>
@@ -585,6 +631,7 @@ function ModeOption({
   mode,
   profile,
   status,
+  failure,
   active,
   busy,
   disabled,
@@ -592,6 +639,7 @@ function ModeOption({
 }: {
   mode: RequestedModelMode;
   profile?: DualProfileStatus;
+  failure: string;
   status: ModelStatus | null;
   active: boolean;
   busy: boolean;
@@ -606,12 +654,13 @@ function ModeOption({
   const available = profile ? profile.installed && !blocked : modelModeAvailable(status, mode);
   const contextTokens =
     mode === 'dual'
-      ? profile?.context_tokens ?? (status?.dual_profile && status.dual_profile !== 'standard' ? undefined : status?.dual_context_tokens)
+      ? profile?.context_tokens ?? status?.standard_dual_context_tokens ??
+        (status?.dual_profile && status.dual_profile !== 'standard' ? undefined : status?.dual_context_tokens)
       : mode === 'gaming_gpu'
       ? status?.gaming_gpu_context_tokens
       : mode === 'power'
         ? status?.power_context_tokens
-        : undefined;
+        : status?.large_context_tokens;
   const modeFacts = [
     typeof contextTokens === 'number'
       ? `${contextTokens.toLocaleString('es-ES')} tokens`
@@ -627,7 +676,14 @@ function ModeOption({
     .filter(Boolean)
     .join(' · ');
   return (
-    <View style={[styles.modeOption, active && styles.modeOptionActive]}>
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ busy, disabled: disabled || active, selected: active }}
+      disabled={disabled || active}
+      onPress={onPress}
+      style={({ pressed }) => [styles.modeOption, active && styles.modeOptionActive,
+        (pressed || busy) && styles.modeOptionPending]}
+    >
       <View style={styles.modeOptionHeader}>
         <View style={styles.modeOptionText}>
           <Text style={styles.modeOptionTitle}>{profile ? `Dual · ${profile.label}` : modelModeTitle(mode)}</Text>
@@ -641,20 +697,20 @@ function ModeOption({
         </View>
         <StatusPill
           label={
-            active
+            busy ? 'Cargando…' : active
               ? 'Activo'
               : gameProbeFailed
                 ? 'Comprobando'
                 : blocked
                   ? 'En juego'
-                  : available
+                  : profile?.installed && profile.capacity_warning ? 'VRAM' : available
                     ? 'Listo'
                     : 'Falta'
           }
           tone={
             active
               ? 'success'
-              : blocked
+              : blocked || profile?.capacity_warning
                 ? 'warning'
                 : available
                 ? 'neutral'
@@ -662,24 +718,19 @@ function ModeOption({
           }
         />
       </View>
-      <Text style={styles.modeOptionModel} numberOfLines={2}>
-        {modelName || 'Modelo pendiente de identificar'}
-      </Text>
+      {!profile && modelName ? <Text style={styles.modeOptionModel}>{modelName}</Text> : null}
       {modeFacts ? (
         <Text style={styles.modeOptionFacts}>{modeFacts}</Text>
       ) : null}
-      <Button
-        label={profile
-          ? active ? 'Activo' : blocked ? 'No disponible mientras juegas' : available ? 'Activar Dual' : 'Pendiente de instalación'
+      {failure || (profile?.installed && !active && profile.capacity_warning) ? (
+        <Text accessibilityLiveRegion="polite" style={styles.gameText}>{failure || profile?.capacity_warning}</Text>
+      ) : null}
+      <Text accessibilityLiveRegion="polite" style={styles.modeAction}>
+        {busy ? 'Aplicando el perfil…' : profile
+          ? active ? 'Activo' : blocked ? 'No disponible mientras juegas' : available ? 'Activar Dual  ›' : 'Pendiente de instalación'
           : modelModeActionLabel(status, mode)}
-        icon={mode === 'gaming_gpu' ? '▣' : mode === 'power' ? '✦' : '◇'}
-        variant={active ? 'ghost' : mode === 'power' ? 'primary' : 'secondary'}
-        compact
-        busy={busy}
-        disabled={disabled || active}
-        onPress={onPress}
-      />
-    </View>
+      </Text>
+    </Pressable>
   );
 }
 
@@ -912,8 +963,13 @@ const styles = StyleSheet.create({
   modeList: {
     gap: 10,
   },
+  gpuSummary: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  gpuSummaryItem: { flex: 1, minWidth: 120, gap: 6, backgroundColor: '#081E2E', padding: 10, borderRadius: 12 },
+  summaryTrack: { backgroundColor: '#25465D', borderRadius: 3, overflow: 'hidden' },
+  modeAction: { color: colors.ice, fontSize: 14, fontWeight: '700' },
+  modeOptionPending: { backgroundColor: '#19465D', borderColor: colors.ice },
   modeOption: {
-    gap: 10,
+    gap: 6,
     padding: 13,
     borderRadius: 16,
     backgroundColor: '#081E2E',

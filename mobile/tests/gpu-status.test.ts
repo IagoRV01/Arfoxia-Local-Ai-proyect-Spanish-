@@ -49,6 +49,12 @@ const dualGpuStatus: ModelStatus = {
   ],
 };
 
+test('paused AI does not assign an unloaded fallback to the main card', () => {
+  const gpus = displayGpus({ ai_paused: true, requested_mode: 'normal',
+    large_model: 'qwen:9b', gpus: dualGpuStatus.gpus }, null);
+  assert.ok(gpus.every(gpu => !gpu.active && !gpu.model && gpu.status === 'Disponible'));
+});
+
 test('keeps both GPUs separate and assigns the small model to gaming', () => {
   const pc: PcStatus = {
     gpus: [

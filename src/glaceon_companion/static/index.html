@@ -7,8 +7,8 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <title>Arfoxia · Glaceon Companion</title>
-    <link rel="manifest" href="/manifest.webmanifest?v=11" />
-    <link rel="stylesheet" href="/style.css?v=11" />
+    <link rel="manifest" href="/manifest.webmanifest?v=12" />
+    <link rel="stylesheet" href="/style.css?v=12" />
     <style>
       html, body { min-height: 100%; background: #071829; color: #edfaff; }
     </style>
@@ -71,6 +71,26 @@
           <img id="screenshot" class="screenshot hidden" alt="Captura remota del PC" />
         </section>
 
+        <details class="card" id="gpu-panel">
+          <summary>GPU e IA local</summary>
+          <p id="gpu-state" class="muted" role="status">Consultando las GPU…</p>
+          <div id="gpu-readings"></div>
+          <div class="quick-grid" id="gpu-profiles">
+            <button data-profile="normal" disabled>Normal</button>
+            <button data-profile="gaming_gpu" disabled>Ligero · 8 GB</button>
+            <button data-profile="power" disabled>Potencia · 16 GB</button>
+            <button data-profile="dual" disabled>Dual · Extra High</button>
+            <button data-profile="obliterated" disabled>Dual · Obliterated</button>
+            <button data-profile="qwen4" disabled>Dual · Qwen 4</button>
+          </div>
+          <p id="gpu-warning" class="muted"></p>
+          <p id="gpu-error" role="alert"></p>
+          <div class="quick-grid">
+            <button id="gpu-refresh">Actualizar</button>
+            <button id="gpu-unload" class="secondary" disabled>Apagar IA y liberar VRAM</button>
+          </div>
+        </details>
+
         <section class="card chat-card">
           <h2>Hablar con Arfoxia</h2>
           <p class="muted">Entiende español, inglés y gallego, y puede responder con expresiones y sonidos de Glaceon.</p>
@@ -114,6 +134,6 @@
     <noscript>
       <p class="card">Arfoxia necesita JavaScript activado en Safari.</p>
     </noscript>
-    <script src="/app.js?v=11" defer></script>
+    <script src="/app.js?v=12" defer></script>
   </body>
 </html>

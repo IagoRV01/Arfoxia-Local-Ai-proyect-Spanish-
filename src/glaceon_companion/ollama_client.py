@@ -1455,10 +1455,16 @@ class OllamaClient:
             "dual_profile": self.dual.profile_id if self.requested_mode == "dual" else "standard",
             "dual_profiles": [
                 {"id": p.id, "label": p.label, "model": p.model, "context_tokens": p.context,
-                 "installed": self.dual.extra_installed(p)}
+                 "installed": self.dual.extra_installed(p),
+                 # Switching releases Arfoxia's own weights first. Only preview
+                 # the deficit when the snapshot has no models to reclaim.
+                 "capacity_warning": ("" if running or gaming_running or dual_running
+                                      else self.dual.capacity_error(full_gpu, p))}
                 for p in EXTRA_DUAL_PROFILES.values()
             ],
             "dual_context_tokens": self.dual.context_tokens,
+            "standard_dual_context_tokens": self.dual.standard_context_tokens,
+            "large_context_tokens": self._bounded_context(self.config.large_context_tokens, large=True),
             "dual_tensor_split": self.dual.tensor_split,
             "dual_batch_tokens": self.dual.batch_tokens,
             "dual_draft_tokens": self.dual.draft_tokens,

@@ -56,6 +56,8 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
     QFileDialog,
+    QGridLayout,
+    QProgressBar,
     QHBoxLayout,
     QInputDialog,
     QLabel,
@@ -2200,59 +2202,99 @@ class GpuManagerDialog(QDialog):
         self.refresh_pending = False
         self.setWindowTitle("Gestor de GPU de Arfoxia")
         self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, True)
-        self.resize(690, 620)
+        self.resize(730, 526)
+        self.discard_refresh = False
         self.setStyleSheet(
-            "QDialog{background:#081b2b;color:#edfaff;}"
-            "QTextBrowser{background:#061522;color:#edfaff;border:1px solid #285570;"
-            "border-radius:12px;padding:12px;}"
-            "QPushButton{background:#235a7c;color:white;border:0;border-radius:10px;"
-            "padding:10px 13px;font-weight:600;}"
-            "QLabel{color:#9edff5;}"
+            "QDialog{background:#071725;color:#edfaff;} QLabel{color:#abccdc;}"
+            "QTextBrowser,QWidget#gpuCard{background:#0d283d;color:#edfaff;"
+            "border:1px solid #244c65;border-radius:12px;}"
+            "QPushButton{background:#133750;color:#eefaff;border:1px solid #2e5a72;"
+            "border-radius:10px;padding:10px 9px;font-weight:600;}"
+            "QPushButton:hover{background:#205371;border-color:#76deff;}"
+            "QPushButton:pressed{background:#367295;}"
+            "QPushButton:disabled{background:#0d2435;color:#789aad;border-color:#19384b;}"
+            "QPushButton[active=true]{background:#13473f;color:#96f4d0;border-color:#4bcaa3;}"
+            "QPushButton#release:enabled{color:#ffc7bc;background:#492d37;border-color:#844857;}"
+            "QProgressBar{background:#061a2b;border:0;border-radius:4px;}"
+            "QProgressBar::chunk{background:#6ad9fa;border-radius:4px;}"
         )
-
         layout = QVBoxLayout(self)
-        title = QLabel("Control completo de las GPU")
-        title.setStyleSheet("font-size:20px;font-weight:700;color:#dff8ff;")
-        subtitle = QLabel(
-            "Cada servidor usa sus GPU por UUID. El modo Ligero libera la GPU al jugar; "
-            "Dual solo avisa cada 20 s y debes descargarlo manualmente."
-        )
-        subtitle.setWordWrap(True)
+        layout.setContentsMargins(18, 16, 18, 16)
+        layout.setSpacing(10)
+        header = QHBoxLayout()
+        title = QLabel("GPU e IA local")
+        title.setStyleSheet("font-size:21px;font-weight:700;color:#edfaff;")
+        self.updated = QLabel("")
+        self.refresh_button = QPushButton("Actualizar")
+        details = QPushButton("Detalles")
+        details.setCheckable(True)
+        header.addWidget(title)
+        header.addStretch()
+        header.addWidget(self.updated)
+        header.addWidget(details)
+        header.addWidget(self.refresh_button)
+        layout.addLayout(header)
         self.state_label = QLabel("Consultando las GPU…")
         self.state_label.setWordWrap(True)
+        self.state_label.setMinimumHeight(38)
+        self.state_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.state_label.setStyleSheet("color:#91e8ff;font-weight:600;")
+        layout.addWidget(self.state_label)
+        cards = QHBoxLayout()
+        self.gpu_cards = {}
+        for role, name in (("ai", "IA"), ("gaming", "JUEGO")):
+            card = QWidget()
+            card.setObjectName("gpuCard")
+            column = QVBoxLayout(card)
+            heading = QLabel(name)
+            heading.setStyleSheet("color:#99daf5;font-weight:700;")
+            memory = QLabel("Sin lectura")
+            memory.setStyleSheet("color:white;font-weight:700;font-size:17px;")
+            bar = QProgressBar()
+            bar.setTextVisible(False)
+            bar.setFixedHeight(8)
+            bar.setValue(0)
+            metrics = QLabel("—")
+            for item in (heading, memory, bar, metrics):
+                column.addWidget(item)
+            cards.addWidget(card, 1)
+            self.gpu_cards[role] = (heading, memory, bar, metrics)
+        layout.addLayout(cards)
         self.telemetry = QTextBrowser()
         self.telemetry.setOpenLinks(False)
         self.telemetry.setOpenExternalLinks(False)
-
-        first_row = QHBoxLayout()
-        self.gaming_button = QPushButton("🎮 Usar modelo pequeño en GPU 8 GB")
-        self.normal_button = QPushButton("❄ Perfil normal · GPU 16 GB")
-        first_row.addWidget(self.gaming_button, 1)
-        first_row.addWidget(self.normal_button, 1)
-
-        second_row = QHBoxLayout()
-        self.power_button = QPushButton("⚡ Potencia · GPU 16 GB")
-        self.dual_button = QPushButton("✦ Dual · Qwen3.8 Extra High · 16 + 5,5 GB")
-        self.extra_dual_buttons = {
-            "obliterated": QPushButton("Dual · Qwen 3.8 27B Obliterated"),
-            "qwen4": QPushButton("Dual · Qwen 4 35B-A3B compacto"),
-        }
-        self.unload_button = QPushButton("Apagar IA · liberar toda la VRAM")
-        self.refresh_button = QPushButton("Actualizar")
-        second_row.addWidget(self.power_button, 1)
-        second_row.addWidget(self.unload_button)
-        second_row.addWidget(self.refresh_button)
-
-        layout.addWidget(title)
-        layout.addWidget(subtitle)
-        layout.addWidget(self.state_label)
+        self.telemetry.hide()
+        details.toggled.connect(self.telemetry.setVisible)
         layout.addWidget(self.telemetry, 1)
-        layout.addLayout(first_row)
-        layout.addLayout(second_row)
-        layout.addWidget(self.dual_button)
-        for profile_id, button in self.extra_dual_buttons.items():
-            layout.addWidget(button)
-            button.clicked.connect(lambda _checked=False, profile_id=profile_id: self._set_mode("dual", profile_id))
+        self.gaming_button = QPushButton()
+        self.normal_button = QPushButton()
+        self.power_button = QPushButton()
+        self.dual_button = QPushButton()
+        self.extra_dual_buttons = {key: QPushButton() for key in ("obliterated", "qwen4")}
+        self.unload_button = QPushButton("Apagar IA y liberar sus modelos")
+        self.unload_button.setObjectName("release")
+        profiles = QGridLayout()
+        profiles.setSpacing(8)
+        for col, label in enumerate(("UNA GPU", "DOS GPU  ·  LIBERACIÓN MANUAL")):
+            profiles.setColumnStretch(col, 1)
+            profiles.addWidget(QLabel(label), 0, col)
+        for row, button in enumerate((self.normal_button, self.gaming_button, self.power_button), 1):
+            profiles.addWidget(button, row, 0)
+        profiles.addWidget(self.dual_button, 1, 1)
+        for row, (profile_id, button) in enumerate(self.extra_dual_buttons.items(), 2):
+            profiles.addWidget(button, row, 1)
+            button.clicked.connect(lambda _checked=False, key=profile_id: self._set_mode("dual", key))
+        layout.addLayout(profiles)
+        self.capacity = QLabel()
+        self.capacity.setStyleSheet("color:#ffd093;")
+        self.capacity.setWordWrap(True)
+        self.capacity.setMinimumHeight(36)
+        self.capacity.setTextFormat(Qt.TextFormat.PlainText)
+        layout.addWidget(self.capacity)
+        layout.addWidget(self.unload_button)
+        for button in self.findChildren(QPushButton):
+            button.setAutoDefault(False)
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
 
         self.gaming_button.clicked.connect(
             lambda: self._set_mode("gaming_gpu")
@@ -2405,12 +2447,11 @@ class GpuManagerDialog(QDialog):
             self._on_status_error("La telemetría de GPU no está disponible.")
             return
         self.refresh_pending = True
-        self.state_label.setText("Actualizando telemetría…")
-        self._update_controls()
+        self.refresh_button.setEnabled(False)
         requester()
 
     def _set_mode(self, mode: str, dual_profile: str = "standard") -> None:
-        if self.busy or self.refresh_pending:
+        if self.busy or self.last_status.get("switching"):
             return
         game = self.last_status.get("game") or {}
         if mode in {"gaming_gpu", "dual"} and (
@@ -2430,6 +2471,7 @@ class GpuManagerDialog(QDialog):
             self._on_action_error("El selector de GPU no está disponible.")
             return
         self.busy = True
+        self.discard_refresh = self.refresh_pending
         labels = {
             "normal": "Volviendo al perfil normal…",
             "power": "Cargando Qwen3.6 en la GPU de 16 GB…",
@@ -2438,7 +2480,8 @@ class GpuManagerDialog(QDialog):
         }
         self.state_label.setText(labels.get(mode, "Cambiando perfil…"))
         if dual_profile != "standard":
-            self.state_label.setText("Cargando el modelo seleccionado en ambas GPU; comprobando VRAM…")
+            name = "Qwen 4" if dual_profile == "qwen4" else "Obliterated"
+            self.state_label.setText(f"Cargando {name} en ambas GPU; comprobando VRAM…")
         self._update_controls()
         if dual_profile == "standard":
             setter(mode)
@@ -2446,26 +2489,55 @@ class GpuManagerDialog(QDialog):
             setter(mode, dual_profile=dual_profile)
 
     def _unload_models(self) -> None:
-        if self.busy or self.refresh_pending:
+        if self.busy or self.last_status.get("switching"):
             return
         unload = getattr(self.bridge, "unload_models", None)
         if unload is None:
             self._on_action_error("No se puede liberar la VRAM desde esta ventana.")
             return
         self.busy = True
+        self.discard_refresh = self.refresh_pending
         self.state_label.setText("Descargando los modelos de ambas GPU…")
         self._update_controls()
         unload()
 
     def _on_status(self, value: Any) -> None:
         self.refresh_pending = False
+        if self.busy or self.discard_refresh:
+            self.discard_refresh = False
+            self._update_controls()
+            return
         self._apply_status(value)
 
     def _apply_status(self, value: Any) -> None:
         self.last_status = dict(value) if isinstance(value, dict) else {}
+        self.updated.setText(time.strftime("%H:%M:%S"))
+        position = self.telemetry.verticalScrollBar().value()
         self.telemetry.setHtml(self.status_html(self.last_status))
+        self.telemetry.verticalScrollBar().setValue(position)
+        devices = {gpu["role"]: gpu for gpu in self.last_status.get("gpus", []) if gpu.get("role")}
+        for role, (heading, memory, bar, metrics) in self.gpu_cards.items():
+            gpu = devices.get(role, {})
+            prefix = "IA" if role == "ai" else "JUEGO"
+            name = str(gpu.get("name") or "Sin telemetría").removeprefix("NVIDIA GeForce ")
+            heading.setText(f"{prefix}   /   {name}")
+            total, used = gpu.get("total_gb"), gpu.get("used_gb")
+            percent = round(100 * used / total) if total and used is not None else 0
+            bar.setValue(max(0, min(percent, 100)))
+            memory.setText(f"{self._number(gpu.get('free_gb'))} GB libres de {self._number(total)}")
+            metrics.setText(f"Uso {self._number(gpu.get('utilization_percent'), 0)} %   ·   "
+                            f"{self._number(gpu.get('temperature_c'), 0)} °C   ·   "
+                            f"{self._number(used)} GB usados")
+        warnings = [f"{p['label']}: {p['capacity_warning']}"
+                    for p in self.last_status.get("dual_profiles", [])
+                    if p.get("installed") and p.get("capacity_warning")]
+        self.capacity.setText("\n".join(warnings))
         mode = str(self.last_status.get("requested_mode") or "normal")
-        if self.last_status.get("ai_paused"):
+        if self.last_status.get("switching"):
+            self.state_label.setText("Cambio de modelo en curso…")
+        elif (self.last_status.get("game") or {}).get("active") and mode != "dual":
+            self.state_label.setText("Juego detectado. Los perfiles que usan la GPU de juego están bloqueados.")
+        elif self.last_status.get("ai_paused"):
             self.state_label.setText("IA apagada para jugar. Selecciona un perfil para reactivarla; la mascota sigue funcionando.")
         elif mode == "dual":
             label = {"standard": "Dual Extra High", "qwen4": "Dual Qwen 4",
@@ -2490,18 +2562,23 @@ class GpuManagerDialog(QDialog):
         self._update_controls()
 
     def _on_mode_ready(self, value: Any) -> None:
+        self.discard_refresh = self.refresh_pending
         self.busy = False
         self._apply_status(value)
 
     def _on_unloaded(self) -> None:
+        self.discard_refresh = self.refresh_pending
         self.busy = False
+        self.last_status.update(ai_paused=True, requested_mode="normal", switching=False)
         self.state_label.setText("IA apagada y modelos descargados. Activa un perfil para volver a hablar.")
         self._update_controls()
         self.refresh()
 
     def _on_status_error(self, message: str) -> None:
         self.refresh_pending = False
-        self.state_label.setText(str(message))
+        if not self.busy and not self.discard_refresh:
+            self.state_label.setText(str(message))
+        self.discard_refresh = False
         self._update_controls()
 
     def _on_action_error(self, message: str) -> None:
@@ -2525,7 +2602,7 @@ class GpuManagerDialog(QDialog):
             self.last_status.get("gaming_gpu_server_running") is True
             and self.last_status.get("gaming_gpu_server_owned") is False
         )
-        controls_available = not self.busy and not self.refresh_pending
+        controls_available = bool(self.last_status) and not self.busy and not self.last_status.get("switching")
         self.gaming_button.setEnabled(
             controls_available
             and not game_active
@@ -2535,13 +2612,13 @@ class GpuManagerDialog(QDialog):
         )
         paused = bool(self.last_status.get("ai_paused"))
         self.normal_button.setEnabled(controls_available and (mode != "normal" or paused))
-        active_dual = mode == "dual" and not paused
+        active_dual = mode == "dual" and not paused and self.last_status.get("dual_server_running") is not False
         current_profile = self.last_status.get("dual_profile", "standard")
         standard_active = active_dual and current_profile == "standard"
         self.dual_button.setEnabled(controls_available and not game_active
             and self.last_status.get("dual_model_installed") is True and not standard_active)
-        self.dual_button.setText("✦ Dual activo · ambas GPU" if standard_active
-            else "✦ Dual · Qwen3.8 Extra High · 16 + 5,5 GB")
+        self.dual_button.setText("✓ Qwen 3.8 · Extra High" if standard_active
+            else "Qwen 3.8 · Extra High" if self.last_status.get("dual_model_installed") else "Qwen 3.8 · No disponible")
         profiles = {row["id"]: row for row in self.last_status.get("dual_profiles", [])}
         for profile_id, button in self.extra_dual_buttons.items():
             profile = profiles.get(profile_id, {})
@@ -2549,18 +2626,33 @@ class GpuManagerDialog(QDialog):
             button.setEnabled(controls_available and not game_active and profile.get("installed") is True and not selected)
             label = "Qwen 4 35B-A3B compacto" if profile_id == "qwen4" else "Qwen 3.8 27B Obliterated"
             suffix = " · Activo" if selected else (" · No instalado" if not profile.get("installed") else "")
-            button.setText(f"Dual · {label}{suffix}")
+            context = profile.get("context_tokens")
+            if context and not suffix:
+                suffix = f" · {context // 1024}K"
+            button.setText(f"{label}{suffix}")
+            button.setToolTip(profile.get("capacity_warning") or label)
         self.power_button.setEnabled(
             controls_available
             and power_installed is not False
             and mode != "power"
         )
-        self.unload_button.setEnabled(controls_available)
-        self.refresh_button.setEnabled(controls_available)
+        self.unload_button.setEnabled(controls_available and not paused)
+        self.refresh_button.setEnabled(not self.busy and not self.refresh_pending)
+        for button, active in (
+            (self.normal_button, mode == "normal" and not paused),
+            (self.power_button, mode == "power" and not paused),
+            (self.gaming_button, mode == "gaming_gpu" and not paused),
+            (self.dual_button, standard_active),
+            *((btn, active_dual and key == current_profile) for key, btn in self.extra_dual_buttons.items()),
+        ):
+            if button.property("active") != active:
+                button.setProperty("active", active)
+                button.style().unpolish(button)
+                button.style().polish(button)
         self.gaming_button.setText(
             "🎮 GPU 8 GB activa"
             if mode == "gaming_gpu"
-            else "🎮 Usar modelo pequeño en GPU 8 GB"
+            else "Ligero · Qwen 3.5 4B · 8 GB"
         )
         self.normal_button.setText(
             "Activar IA local" if paused else "❄ Perfil normal activo"

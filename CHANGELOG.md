@@ -6,6 +6,16 @@ y las versiones del proyecto siguen versionado semántico.
 
 ## [Sin publicar]
 
+### Mejorado — Gestor de GPU en Windows, web y Expo Go — 2026-12-17
+
+- Separa los perfiles de una y dos GPU en Windows. Las consultas de
+  telemetría ya no desactivan los botones ni sobrescriben una selección nueva.
+- En Expo Go se puede pulsar toda la tarjeta del perfil. Indica la carga
+  y los errores junto al modelo, evita envíos duplicados y refresca las GPU
+  en primer plano. La web incorpora los seis perfiles y la liberación de VRAM.
+- Muestra el margen de memoria de las dos tarjetas y el déficit estimado
+  de los perfiles Dual de texto sin modificar los límites ni los permisos.
+
 ### Actualizado — Contexto de la IA local — 2026-12-17
 
 - Amplía de 4.096 a 16.384 tokens el contexto de Qwen 4 35B-A3B Dual y de

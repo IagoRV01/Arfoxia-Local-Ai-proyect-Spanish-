@@ -21,6 +21,7 @@ body {
 }
 button, input, select { font: inherit; }
 button {
+  touch-action: manipulation;
   min-height: 44px;
   border: 1px solid var(--line);
   border-radius: 14px;
@@ -28,7 +29,19 @@ button {
   background: linear-gradient(180deg, rgba(90, 184, 226, .24), rgba(35, 96, 139, .22));
   cursor: pointer;
 }
-button:active { transform: translateY(1px); }
+button:active { background-color: #29759a; }
+button:focus-visible, summary:focus-visible { outline: 2px solid var(--ice); outline-offset: 3px; }
+#gpu-panel summary { font-size: 17px; font-weight: 700; cursor: pointer; color: var(--ice); }
+#gpu-panel button { padding: 8px; overflow-wrap: anywhere; }
+#gpu-panel button[aria-pressed="true"] { border-color: #79ddae; color: #a4ffda; background: #144538; opacity: 1; }
+#gpu-panel button:disabled { cursor: default; }
+#gpu-panel button[aria-busy="true"] { border-color: var(--ice); opacity: 1; cursor: progress; }
+#gpu-readings { margin: 14px 0; display: grid; gap: 8px; font-size: 14px; }
+#gpu-readings progress { width: 100%; display: block; height: 8px; accent-color: var(--ice); }
+#gpu-error { color: #ffabb7; }
+#gpu-warning { color: #ffd093; font-size: 14px; white-space: pre-line; }
+#gpu-profiles button { white-space: pre-line; min-height: 64px; }
+#gpu-state { overflow-wrap: anywhere; }
 button:disabled { opacity: .55; cursor: wait; }
 .shell { width: min(720px, 100%); margin: 0 auto; padding: max(20px, env(safe-area-inset-top)) 16px max(28px, env(safe-area-inset-bottom)); }
 .hero { display: flex; align-items: center; gap: 16px; padding: 18px 4px 24px; }

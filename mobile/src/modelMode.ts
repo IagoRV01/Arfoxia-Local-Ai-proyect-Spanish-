@@ -22,7 +22,8 @@ export function isModelModeActive(
   mode: RequestedModelMode,
   profile: DualProfileId = 'standard',
 ): boolean {
-  return !status?.ai_paused && requestedModelMode(status) === mode &&
+  return Boolean(status) && !status?.ai_paused && requestedModelMode(status) === mode &&
+    (mode !== 'dual' || status?.dual_server_running !== false) &&
     (mode !== 'dual' || (status?.dual_profile ?? 'standard') === profile);
 }
 
@@ -196,6 +197,7 @@ export function modelModeButtonLabel(status: ModelStatus | null): string {
 }
 
 export function modelModeReason(status: ModelStatus | null): string {
+  if (!status) return 'Consultando el estado de la IA…';
   if (status?.ai_paused) return 'IA apagada para jugar. Los modelos no se recargan hasta que actives un perfil.';
   if (status?.switching_to === 'dual') return 'Cargando el modo Dual sin offload a RAM';
   if (status?.requested_mode === 'dual') return status.dual_warning ||

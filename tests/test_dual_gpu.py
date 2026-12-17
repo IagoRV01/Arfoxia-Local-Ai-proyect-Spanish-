@@ -97,6 +97,15 @@ def test_optional_dual_profiles_use_separate_store_and_gpu_limits(tmp_path, name
     assert runtime.limits_mib[1] == 5632
 
 
+def test_capacity_preview_uses_target_limits_without_selecting_it():
+    runtime = DualGpuRuntime(CompanionConfig(), None)
+    profile = EXTRA_DUAL_PROFILES["qwen4"]
+    assert not runtime.capacity_error(snapshot(runtime.config, 300, 300), profile)
+    assert "faltan 1609 MiB" in runtime.capacity_error(snapshot(runtime.config, 4000, 300), profile)
+    assert runtime.profile_id == "standard"
+    assert runtime.context_tokens == 32768
+
+
 def test_qwen4_preflight_reserves_space_for_16k_cache():
     runtime = DualGpuRuntime(CompanionConfig(), None)
     runtime.profile_id = "qwen4"

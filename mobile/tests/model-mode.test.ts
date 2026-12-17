@@ -16,6 +16,13 @@ import {
 } from '../src/modelMode';
 import type { ModelStatus } from '../src/types';
 
+test('a stopped Dual server and an unanswered poll do not mark a profile active', () => {
+  assert.equal(isModelModeActive(null, 'normal'), false);
+  const stopped = status({ requested_mode: 'dual', dual_profile: 'qwen4', dual_server_running: false });
+  assert.equal(isModelModeActive(stopped, 'dual', 'qwen4'), false);
+  assert.equal(isModelModeActive({ ...stopped, dual_server_running: true }, 'dual', 'qwen4'), true);
+});
+
 test('manual shutdown shows paused and can reactivate the same normal profile', () => {
   const paused = status({ ai_paused: true, requested_mode: 'normal', model_mode: 'paused' });
   assert.equal(modelTierLabel(paused), 'APAGADA');

@@ -113,7 +113,7 @@ function normalizeGpu(
   );
   const selectedMode = requestedModelMode(status);
   const loaded = loadedModelForGpu(gpu, status);
-  const assigned = modeUsesGpu(selectedMode, gpu);
+  const assigned = !status?.ai_paused && modeUsesGpu(selectedMode, gpu);
   const gamingServerActive =
     isGamingGpu(gpu.role) &&
     status?.gaming_gpu_server_running === true &&

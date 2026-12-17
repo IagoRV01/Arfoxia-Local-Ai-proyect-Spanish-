@@ -64,7 +64,7 @@ def test_api_requires_token_and_serves_mobile_ui(tmp_path):
         mobile = client.get("/")
         assert mobile.status_code == 200
         assert "no-cache" in mobile.headers["cache-control"]
-        assert "/app.js?v=11" in mobile.text
+        assert "/app.js?v=12" in mobile.text
         worker = client.get("/sw.js")
         assert worker.status_code == 200
         assert "no-store" in worker.headers["cache-control"]
@@ -175,17 +175,17 @@ def test_mobile_assets_recover_from_stale_safari_cache():
         (static_dir / "manifest.webmanifest").read_text(encoding="utf-8")
     )
 
-    assert "/style.css?v=11" in index
-    assert "/app.js?v=11" in index
-    assert "/manifest.webmanifest?v=11" in index
+    assert "/style.css?v=12" in index
+    assert "/app.js?v=12" in index
+    assert "/manifest.webmanifest?v=12" in index
     assert 'id="startup-error"' in index
-    assert "arfoxia-ui-v11" in worker
+    assert "arfoxia-ui-v12" in worker
     assert "self.skipWaiting()" in worker
     assert "fetch(event.request)" in worker
-    assert manifest["start_url"] == "/?ui=11"
+    assert manifest["start_url"] == "/?ui=12"
     assert "main().catch(showStartupError)" in app_js
     assert "sessionStorage.setItem" in app_js
-    assert '.register("/sw.js?v=11"' in app_js
+    assert '.register("/sw.js?v=12"' in app_js
     assert "?." not in app_js
 
 

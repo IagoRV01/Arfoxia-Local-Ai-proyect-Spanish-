@@ -121,6 +121,54 @@ def test_gpu_manager_coalesces_periodic_status_requests(app):
         dialog.close()
 
 
+@pytest.mark.parametrize("late", ["success", "error"])
+def test_gpu_manager_accepts_one_click_during_poll_and_ignores_old_result(app, late):
+    calls = []
+    bridge = SimpleNamespace(
+        request_model_status=lambda: None,
+        set_model_mode=lambda mode, dual_profile: calls.append((mode, dual_profile)),
+    )
+    dialog = GpuManagerDialog(None, bridge)
+    old = {"ai_paused": True, "dual_profiles": [
+        {"id": "qwen4", "label": "Qwen 4", "installed": True, "context_tokens": 16384,
+         "capacity_warning": "Faltan 120 MiB"},
+    ]}
+    try:
+        dialog._on_status(old)
+        assert "120 MiB" in dialog.capacity.text()
+        dialog.refresh()
+        button = dialog.extra_dual_buttons["qwen4"]
+        assert button.isEnabled()
+        button.click()
+        button.click()
+        assert calls == [("dual", "qwen4")]
+        assert "Cargando Qwen 4" in dialog.state_label.text()
+        dialog._on_mode_ready({"requested_mode": "dual", "dual_profile": "qwen4"})
+        if late == "success":
+            dialog._on_status(old)
+        else:
+            dialog._on_status_error("error antiguo")
+        assert "Dual Qwen 4 activo" in dialog.state_label.text()
+        assert dialog.refresh_button.isEnabled()
+    finally:
+        dialog.close()
+
+
+def test_gpu_manager_unload_does_not_wait_for_telemetry(app):
+    calls = []
+    dialog = GpuManagerDialog(None, SimpleNamespace(
+        request_model_status=lambda: None, unload_models=lambda: calls.append(True)))
+    try:
+        dialog._on_status({"requested_mode": "normal"})
+        dialog.refresh()
+        dialog.unload_button.click()
+        dialog._on_status({"requested_mode": "normal"})
+        assert calls == [True] and dialog.busy
+        assert "Descargando" in dialog.state_label.text()
+    finally:
+        dialog.close()
+
+
 def test_gpu_manager_can_reactivate_normal_when_paused(app):
     calls = []
     dialog = GpuManagerDialog(SimpleNamespace(), SimpleNamespace(set_model_mode=calls.append))

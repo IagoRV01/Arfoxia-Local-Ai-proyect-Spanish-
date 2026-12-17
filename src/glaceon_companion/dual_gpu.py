@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import os
 import socket
 import subprocess
@@ -31,6 +32,7 @@ class _AdoptedProcess:
 
 class DualGpuRuntime:
     GUARD_INTERVAL_SECONDS = 20.0
+    EXTRA_LIMITS_MIB = (16 * 1024, 7168)
     # Measured on the configured 16 GB + 8 GB cards. The old 86/14 split
     # crowded out Windows/compute buffers on the primary card at 32K context.
     TENSOR_SPLIT = "75,25"
@@ -65,7 +67,7 @@ class DualGpuRuntime:
 
     @property
     def limits_mib(self) -> tuple[int, int]:
-        return 16 * 1024, 7168 if self.extra_profile else 5632
+        return self.EXTRA_LIMITS_MIB if self.extra_profile else (16 * 1024, 5632)
 
     @property
     def extra_profile(self) -> DualProfile | None:
@@ -90,22 +92,23 @@ class DualGpuRuntime:
     def extra_installed(self, profile: DualProfile) -> bool:
         return extra_model_store(self.runtime_dir, profile) is not None
 
-    def capacity_error(self, snapshot: GpuSnapshot) -> str:
-        """Check a conservative weight split before starting a new model."""
-        if not (profile := self.extra_profile):
+    def capacity_error(self, snapshot: GpuSnapshot, profile: DualProfile | None = None) -> str:
+        """Preview an optional profile without changing the running one."""
+        profile = profile or self.extra_profile
+        if not profile:
             return ""
         try:
             devices = self.devices(snapshot)
         except RuntimeError as exc:
             return str(exc)
-        kv_mib = profile.kv_mib_per_1k * self.context_tokens / 1024
-        for device, limit, share in zip(devices, self.limits_mib, profile.split.split(",")):
-            free = min(device.free_vram_mib, limit - device.effective_used_vram_mib)
+        kv_mib = profile.kv_mib_per_1k * profile.context / 1024
+        for device, limit, share in zip(devices, self.EXTRA_LIMITS_MIB, profile.split.split(",")):
+            free = max(0, min(device.free_vram_mib, limit - device.effective_used_vram_mib))
             required = (profile.weight_mib + kv_mib) * int(share) / 100 + 384
             if free < required:
-                return (f"VRAM insuficiente para {profile.label} en la GPU {device.index}: "
-                        f"{free} MiB libres dentro del límite, hace falta un margen de "
-                        f"aprox. {int(required)} MiB. Cierra aplicaciones gráficas y reintenta.")
+                return (f"VRAM insuficiente en GPU {device.index}: faltan "
+                        f"{math.ceil(required - free)} MiB ({free} MiB disponibles "
+                        f"de {math.ceil(required)} necesarios).")
         return ""
 
     def devices(self, snapshot: GpuSnapshot):
@@ -181,6 +184,10 @@ class DualGpuRuntime:
     def context_tokens(self) -> int:
         if self.extra_profile:
             return self.extra_profile.context
+        return self.standard_context_tokens
+
+    @property
+    def standard_context_tokens(self) -> int:
         return max(4096, min(32768, int(self.config.dual_context_tokens)))
 
     def _recover(self) -> None:

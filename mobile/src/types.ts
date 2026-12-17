@@ -284,6 +284,7 @@ export interface DualProfileStatus {
   model: string;
   context_tokens: number;
   installed: boolean;
+  capacity_warning?: string;
 }
 
 export interface ModelStatus {
@@ -296,6 +297,8 @@ export interface ModelStatus {
   dual_profile?: DualProfileId;
   dual_profiles?: DualProfileStatus[];
   dual_context_tokens?: number;
+  standard_dual_context_tokens?: number;
+  large_context_tokens?: number;
   dual_server_running?: boolean;
   dual_blocked_by_game?: boolean;
   dual_ai_limit_gb?: number;
