@@ -2586,16 +2586,25 @@ class CompanionService:
             if exc is None:
                 pass
             else:
-                message = (
-                    "Gla… ahora mismo no puedo conectar con mi modelo local. "
-                    "Comprueba que Ollama esté activo y que el modelo esté instalado."
-                )
                 model_metadata = self._model_metadata(selection)
+                if isinstance(exc, httpx.HTTPStatusError):
+                    status = exc.response.status_code
+                    message = (
+                        f"Ollama respondió con un error (HTTP {status}) al procesar el mensaje. "
+                        "No se ha completado la petición."
+                    )
+                    model_metadata.update(model_http_status=status, task_status="blocked")
+                else:
+                    message = (
+                        "Gla… ahora mismo no puedo conectar con mi modelo local. "
+                        "Comprueba que Ollama esté activo y que el modelo esté instalado."
+                    )
+                    model_metadata["offline"] = True
                 assistant_stored = self._record_assistant_message(
                     message,
                     conversation_id=conversation_id,
                     origin=origin,
-                    metadata={**model_metadata, "offline": True},
+                    metadata=model_metadata,
                     client_message_id=reply_client_id,
                 )
                 return self._chat_response(
@@ -2604,7 +2613,6 @@ class CompanionService:
                     assistant_message=assistant_stored,
                     payload={
                         "error": str(exc),
-                        "offline": True,
                         **model_metadata,
                     },
                 )

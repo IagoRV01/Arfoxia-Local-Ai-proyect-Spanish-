@@ -104,6 +104,26 @@ def chat_in_new_conversation(
     )
 
 
+def test_ollama_http_failure_blocks_work_without_reporting_a_disconnect(tmp_path):
+    service = make_service(tmp_path)
+    service.ollama = FakeOllama([])
+
+    async def rejected(*args, **kwargs):
+        response = httpx.Response(500, request=httpx.Request("POST", "http://localhost/api/chat"))
+        response.raise_for_status()
+
+    service.ollama.chat = rejected
+    try:
+        result = asyncio.run(chat_in_new_conversation(service, "Hola Arfoxia"))
+        assert "HTTP 500" in result["message"]
+        for meta in (result, result["assistant_message"]["metadata"]):
+            assert meta["model_http_status"] == 500
+            assert meta["task_status"] == "blocked"
+            assert not meta.get("offline")
+    finally:
+        service.close()
+
+
 def test_deterministic_open_router_handles_common_simple_phrasings_only():
     apps = {"steam": object(), "chatgpt": object()}
     assert deterministic_open_app("Abre Steam ahora", apps) == "steam"

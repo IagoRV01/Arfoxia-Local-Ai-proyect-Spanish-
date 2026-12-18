@@ -62,6 +62,27 @@ def test_parse_tool_call_accepts_json_arguments():
     assert parse_tool_call(message) == ("open_app", {"app": "steam"})
 
 
+def test_ollama_tools_expose_object_properties_without_resolving_one_of():
+    from glaceon_companion.ollama_client import TASK_TOOLS
+
+    for tool in TOOLS + TASK_TOOLS:
+        schema = tool["function"]["parameters"]
+        assert schema["type"] == "object"
+        assert isinstance(schema["properties"], dict)
+
+    schema = tool_schema("file_operation")["parameters"]
+    fields = schema["properties"]
+    assert schema["required"] == ["operation", "path"]
+    assert schema["additionalProperties"] is False
+    assert set(fields["operation"]["enum"]) == {
+        item["properties"]["operation"]["const"] for item in schema["oneOf"]
+    }
+    for variant in schema["oneOf"]:
+        for key, spec in variant["properties"].items():
+            if key != "operation":
+                assert fields[key] == spec
+
+
 def test_file_operation_schema_requires_fields_for_each_operation():
     variants = tool_schema("file_operation")["parameters"]["oneOf"]
     by_operation = {

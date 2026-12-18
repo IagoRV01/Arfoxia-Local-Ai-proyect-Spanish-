@@ -6,6 +6,14 @@ y las versiones del proyecto siguen versionado semántico.
 
 ## [Sin publicar]
 
+### Corregido — Herramientas de Qwen 4 en modo Dual — 2026-12-18
+
+- Corrige el error HTTP 500 al iniciar un chat con herramientas de archivo.
+  Ollama recibe los parámetros en la raíz del esquema y se conservan las
+  restricciones específicas de cada operación.
+- Si Ollama responde con un error HTTP, Arfoxia muestra el código y marca
+  el encargo como bloqueado en lugar de indicar que el modelo está desconectado.
+
 ### Corregido — Chat vacío en Expo Go — 2026-12-17
 
 - Los avisos «Empieza este chat» y «Crea una conversación» se muestran

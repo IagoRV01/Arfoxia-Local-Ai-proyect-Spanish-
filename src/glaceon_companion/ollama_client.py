@@ -31,6 +31,23 @@ from .model_policy import (
 from .temporal import TemporalContext
 
 
+def _file_operation_schema(variants: list[dict[str, Any]]) -> dict[str, Any]:
+    # Ollama's native tool format reads root properties. A bare oneOf
+    # reaches Qwen 4 as properties: null and fails before inference.
+    operations = [variant["properties"]["operation"]["const"] for variant in variants]
+    fields = {
+        key: spec for variant in variants
+        for key, spec in variant["properties"].items() if key != "operation"
+    }
+    return {
+        "type": "object",
+        "properties": {"operation": {"type": "string", "enum": operations}, **fields},
+        "required": ["operation", "path"],
+        "additionalProperties": False,
+        "oneOf": variants,
+    }
+
+
 TOOLS = [
     {
         "type": "function",
@@ -217,8 +234,8 @@ TOOLS = [
                 "local de Gori. write_text y append_text requieren content; copy, move y "
                 "rename requieren destination. No sirve para ejecutar comandos."
             ),
-            "parameters": {
-                "oneOf": [
+            "parameters": _file_operation_schema(
+                [
                     {
                         "type": "object",
                         "properties": {
@@ -285,7 +302,7 @@ TOOLS = [
                         "additionalProperties": False,
                     },
                 ],
-            },
+            ),
         },
     },
     {
