@@ -2,10 +2,9 @@
 from __future__ import annotations
 import json
 import re
-from .dual_profiles import EXTRA_DUAL_PROFILES
+from .dual_profiles import EXTRA_DUAL_TAGS
 from .work_tasks import is_work_request
 
-_OPTIONAL_DUAL_MODELS = frozenset(profile.model.casefold() for profile in EXTRA_DUAL_PROFILES.values())
 
 
 def has_context_note(text: str) -> bool:
@@ -20,7 +19,7 @@ def supported(selection) -> bool:
     if selection.tier != "dual":
         return False
     model = selection.model.casefold()
-    return model in _OPTIONAL_DUAL_MODELS or re.match(r"^qwen3\.8:27b(?:$|[-:])", model) is not None
+    return model in EXTRA_DUAL_TAGS or re.match(r"^qwen3\.8:27b(?:$|[-:])", model) is not None
 
 
 def enabled(selection, text: str) -> bool:

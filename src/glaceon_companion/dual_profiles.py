@@ -18,6 +18,11 @@ class DualProfile:
     weight_mib: tuple[float, float]
     kv_mib_per_1k: tuple[float, float]
     overhead_mib: int = 384
+    projector_mib: int = 0
+
+    @property
+    def vision_model(self) -> str:
+        return self.model + "-vision"
 
     def required_mib(self) -> tuple[float, float]:
         ai, gaming = self.weight_mib
@@ -32,14 +37,18 @@ EXTRA_DUAL_PROFILES = {
         # spans 10/6 attention layers; allow for recurrent and compute buffers.
         DualProfile("obliterated", "Qwen 3.8 27B Obliterated", "arfoxia-qwen38-obliterated:q4km",
                     16384, "65,35", 128, 0, 4096, (9403, 5686),
-                    kv_mib_per_1k=(340 / 16, 204 / 16), overhead_mib=640),
+                    kv_mib_per_1k=(340 / 16, 204 / 16), overhead_mib=640, projector_mib=864),
         # Measured 25/15 repeating layers + output on gaming. Input embeddings
         # stay in CUDA_Host. Include both attention and indexer Q8 caches.
         DualProfile("qwen4", "Qwen 4 35B-A3B · compacto", "arfoxia-qwen4-35b:compact",
                     16384, "59,41", 64, 0, 4096, (10143, 5867),
-                    kv_mib_per_1k=((102 + 25.5) / 16, (68 + 17) / 16), overhead_mib=512),
+                    kv_mib_per_1k=((102 + 25.5) / 16, (68 + 17) / 16), overhead_mib=512, projector_mib=1120),
     )
 }
+
+EXTRA_DUAL_TAGS = frozenset(
+    tag for profile in EXTRA_DUAL_PROFILES.values() for tag in (profile.model, profile.vision_model)
+)
 
 
 def has_model_manifest(store: Path, tag: str) -> bool:
@@ -53,16 +62,16 @@ def has_model_manifest(store: Path, tag: str) -> bool:
     )
 
 
-def extra_model_store(runtime_dir: Path | None, profile: DualProfile) -> Path | None:
+def registered_model(runtime_dir: Path | None, profile: DualProfile) -> tuple[Path, str] | None:
     if runtime_dir is None:
         return None
     try:
         setup = json.loads((runtime_dir / "dual-model-library.json").read_text(encoding="utf-8"))
         path = Path(setup["store"])
-        if (path.is_absolute()
-                and setup["models"].get(profile.id) == profile.model
-                and has_model_manifest(path, profile.model)):
-            return path
+        tag = setup["models"].get(profile.id)
+        if (path.is_absolute() and tag in (profile.model, profile.vision_model)
+                and has_model_manifest(path, tag)):
+            return path, tag
     except (OSError, ValueError, TypeError, KeyError, AttributeError):
         pass
     return None

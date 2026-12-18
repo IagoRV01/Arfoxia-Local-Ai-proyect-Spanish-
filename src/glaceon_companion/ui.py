@@ -2630,7 +2630,8 @@ class GpuManagerDialog(QDialog):
             if context and not suffix:
                 suffix = f" · {context // 1024}K"
             button.setText(f"{label}{suffix}")
-            button.setToolTip(profile.get("capacity_warning") or label)
+            detail = " · Visión nativa" if profile.get("vision") else ""
+            button.setToolTip(profile.get("capacity_warning") or label + detail)
         self.power_button.setEnabled(
             controls_available
             and power_installed is not False

@@ -692,7 +692,7 @@ function ModeOption({
               ? gameProbeFailed
                 ? 'No se ha podido comprobar si hay un juego; Arfoxia espera por seguridad'
                 : 'Un juego está usando esta gráfica; Arfoxia no la tocará'
-              : profile ? 'Ambas GPU · solo texto · libera la VRAM antes de jugar' : modelModeDescription(mode)}
+              : profile ? `Ambas GPU · ${profile.vision ? 'visión nativa' : 'solo texto'} · libera la VRAM antes de jugar` : modelModeDescription(mode)}
           </Text>
         </View>
         <StatusPill

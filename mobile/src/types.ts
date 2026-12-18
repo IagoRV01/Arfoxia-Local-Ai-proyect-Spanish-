@@ -280,6 +280,7 @@ export type DualProfileId = 'standard' | 'obliterated' | 'qwen4';
 
 export interface DualProfileStatus {
   id: Exclude<DualProfileId, 'standard'>;
+  vision?: boolean;
   label: string;
   model: string;
   context_tokens: number;

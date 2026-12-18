@@ -105,6 +105,52 @@ def test_continuous_work_keeps_completed_steps_after_truncation(tmp_path, monkey
 
 
 @pytest.mark.parametrize("profile", ["qwen4", "obliterated"])
+def test_native_dual_passes_user_images_through_recovery_without_switching(tmp_path, monkeypatch, profile):
+    from PIL import Image
+    from glaceon_companion.dual_gpu import DualGpuRuntime
+    from glaceon_companion.model_policy import GpuSnapshot
+
+    service = make_service(tmp_path)
+    runtime = service.ollama.dual
+    runtime.profile_id = profile
+    runtime._active_tag = runtime.extra_profile.vision_model
+    monkeypatch.setattr(DualGpuRuntime, "owned", property(lambda _: True))
+
+    async def select():
+        return service.ollama._dual_selection(GpuSnapshot(devices=()))
+
+    payloads = []
+    def respond(request):
+        payloads.append(json.loads(request.content))
+        if len(payloads) == 1:
+            return httpx.Response(200, json={"message": {"content": ""}, "done_reason": "length", "done": True})
+        return httpx.Response(200, json={"message": {"content": "Rojo y azul."}, "done": True})
+
+    original = httpx.AsyncClient
+    monkeypatch.setattr(service, "_select_turn_model", select)
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: original(transport=httpx.MockTransport(respond), **kw))
+    try:
+        ids = []
+        for color in ("red", "blue"):
+            path = tmp_path / f"{color}.png"
+            Image.new("RGB", (20, 32), color).save(path)
+            ids.append(service.add_attachment_path(path).attachment_id)
+        row = wait_result(service, service.start_work_task(
+            "¿Qué colores ves?", conversation_id=service.create_conversation("Visión")["id"],
+            client_message_id="vision-test-101", attachment_ids=ids))
+        assert row["status"] == "completed" and row["result"]["message"] == "Rojo y azul."
+        first, retry = payloads
+        assert first["model"] == retry["model"] == runtime.extra_profile.vision_model
+        assert first["messages"][-1]["images"] == retry["messages"][-1]["images"]
+        assert len(set(first["messages"][-1]["images"])) == 2
+        assert {t["function"]["name"] for t in first["tools"]} == {"finish_task", "ask_user"}
+        assert first["options"]["num_ctx"] == 16384
+        assert retry["options"]["num_predict"] == 6144
+    finally:
+        service.close()
+
+
+@pytest.mark.parametrize("profile", ["qwen4", "obliterated"])
 def test_image_on_text_only_dual_leaves_visible_reply_and_preserves_attachment(tmp_path, monkeypatch, profile):
     from PIL import Image
     from glaceon_companion.model_policy import GpuSnapshot

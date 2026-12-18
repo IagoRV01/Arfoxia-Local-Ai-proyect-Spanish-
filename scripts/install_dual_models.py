@@ -36,6 +36,20 @@ SOURCES = {
         "27221519f187f6e189d1bd00c32b57a958e2b27ca85a9bd892ac31893b3115b9",
     ),
 }
+PROJECTORS = {
+    "obliterated": (
+        "https://huggingface.co/mradermacher/Qwen3.8-27B-OBLITERATED-GGUF/resolve/"
+        "dbbce297ddae630724fe47ca14107659497f03de/Qwen3.8-27B-OBLITERATED.mmproj-Q8_0.gguf",
+        629247520,
+        "91da8f7f084120ec4023defdc36064ebe863e09feda65dc6c74874d57bc238d8",
+    ),
+    "qwen4": (
+        "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/"
+        "3260a77d6f04ad2a5b227b1915b6a1d148140fad/mmproj-F16.gguf",
+        899283200,
+        "3805de49141d2695d7d399ec67766b9f9d9b5f7b00050c1f3e78b3793be77ac6",
+    ),
+}
 HOST = "127.0.0.1"
 PORT = 11438
 BASE = f"http://{HOST}:{PORT}"
@@ -44,8 +58,10 @@ GIB = 1024**3
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
-def fetch_weights(directory: Path, profile: str) -> Path:
-    url, size, expected_sha = SOURCES[profile]
+def fetch_weights(directory: Path, profile: str, *, projector: bool = False) -> Path:
+    url, size, expected_sha = (PROJECTORS if projector else SOURCES)[profile]
+    if projector:
+        profile = f"{profile}-mmproj"
     weights = directory / f"{profile}.gguf"
     partial = directory / f"{profile}.gguf.part"
     if not weights.exists():
@@ -96,7 +112,25 @@ def fetch_weights(directory: Path, profile: str) -> Path:
     return weights
 
 
-def import_model(executable: str, store: Path, weights: Path, tag: str) -> None:
+def create_vision(client: httpx.Client, key: str, projector: Path) -> None:
+    """Reuse the exact local model blob; never import a second language model."""
+    tag = EXTRA_DUAL_PROFILES[key].vision_model
+    model_digest = "sha256:" + SOURCES[key][2]
+    vision_digest = "sha256:" + PROJECTORS[key][2]
+    client.head(f"{BASE}/api/blobs/{model_digest}").raise_for_status()
+    url = f"{BASE}/api/blobs/{vision_digest}"
+    if client.head(url).status_code == 404:
+        with projector.open("rb") as source:
+            client.post(url, content=source, timeout=180,
+                        headers={"Content-Length": str(projector.stat().st_size)}).raise_for_status()
+    client.head(url).raise_for_status()
+    client.post(f"{BASE}/api/create", timeout=300, json={
+        "model": tag, "stream": False,
+        "files": {"base.gguf": model_digest, "mmproj.gguf": vision_digest},
+    }).raise_for_status()
+
+
+def import_model(executable: str, store: Path, weights: Path, tag: str, *, vision_key: str = "") -> None:
     if shutil.disk_usage(store).free < weights.stat().st_size + 4 * GIB:
         raise RuntimeError("No hay espacio suficiente para importar el GGUF conservando el margen libre.")
     with socket.socket() as probe:
@@ -138,12 +172,18 @@ def import_model(executable: str, store: Path, weights: Path, tag: str) -> None:
                             time.sleep(0.5)
                         else:
                             raise RuntimeError("No se pudo verificar el servidor de importación.")
-                        subprocess.run(
-                            [executable, "create", tag, "-f", spec.name], env=environment,
-                            creationflags=NO_WINDOW, check=True, timeout=1800,
-                        )
+                        if vision_key:
+                            if not has_model_manifest(store, tag):
+                                create_vision(client, vision_key, weights)
+                        else:
+                            subprocess.run(
+                                [executable, "create", tag, "-f", spec.name], env=environment,
+                                creationflags=NO_WINDOW, check=True, timeout=1800,
+                            )
                         response = client.post(f"{BASE}/api/show", json={"model": tag})
                         response.raise_for_status()
+                        if vision_key and "vision" not in response.json().get("capabilities", []):
+                            raise RuntimeError("Ollama no reconoce el proyector visual; se mantiene el perfil anterior.")
                         if not has_model_manifest(store, tag):
                             raise RuntimeError("El modelo no aparece en la biblioteca Dual.")
                 finally:
@@ -158,6 +198,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--directory", type=Path, required=True, help="Carpeta dedicada para los GGUF y la biblioteca Dual.")
     parser.add_argument("--profile", choices=(*SOURCES, "all"), default="all")
+    parser.add_argument("--vision", action="store_true", help="Añade el proyector nativo al GGUF local.")
     parser.add_argument("--ollama", default=shutil.which("ollama"))
     args = parser.parse_args()
     if not args.ollama:
@@ -183,13 +224,19 @@ def main() -> None:
         store.mkdir(exist_ok=True)
         for key in SOURCES if args.profile == "all" else (args.profile,):
             profile = EXTRA_DUAL_PROFILES[key]
-            if registration["models"].get(key) == profile.model and has_model_manifest(store, profile.model):
+            previous = registration["models"].get(key)
+            if (previous in (profile.model, profile.vision_model) and has_model_manifest(store, previous)
+                    and (not args.vision or previous == profile.vision_model)):
                 print(f"{profile.label}: ya importado.", flush=True)
                 continue
-            weights = fetch_weights(directory, key)
-            print(f"{profile.label}: SHA-256 verificado; importando sin usar las GPU.", flush=True)
-            import_model(args.ollama, store, weights, profile.model)
-            registration["models"][key] = profile.model
+            if not has_model_manifest(store, profile.model):
+                weights = fetch_weights(directory, key)
+                print(f"{profile.label}: SHA-256 verificado; importando sin usar las GPU.", flush=True)
+                import_model(args.ollama, store, weights, profile.model)
+            if args.vision:
+                projector = fetch_weights(directory, key, projector=True)
+                import_model(args.ollama, store, projector, profile.vision_model, vision_key=key)
+            registration["models"][key] = profile.vision_model if args.vision else profile.model
             with tempfile.NamedTemporaryFile(dir=receipt.parent, delete=False,
                                              mode="w", encoding="utf-8") as temporary:
                 json.dump(registration, temporary, ensure_ascii=False)

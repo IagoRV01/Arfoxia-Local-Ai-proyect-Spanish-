@@ -17,7 +17,7 @@ import psutil
 
 from .config import CompanionConfig, SMALL_CONTEXT_TOKENS
 from .dual_gpu import DualGpuRuntime
-from .dual_profiles import EXTRA_DUAL_PROFILES
+from .dual_profiles import EXTRA_DUAL_PROFILES, EXTRA_DUAL_TAGS
 from .coding_agent import PROMPT as CODING_PROMPT, enabled as coding_agent_enabled, supported as coding_agent_supported
 from .model_policy import (
     GameSnapshot,
@@ -739,13 +739,8 @@ def build_system_prompt(
     )
 
 
-_TOOL_RECOVERY_MODELS = frozenset(
-    EXTRA_DUAL_PROFILES[name].model for name in ("qwen4", "obliterated")
-)
-
-
 def _supports_tool_recovery(payload: dict[str, Any]) -> bool:
-    return bool(payload.get("tools")) and payload["model"] in _TOOL_RECOVERY_MODELS
+    return bool(payload.get("tools")) and payload["model"] in EXTRA_DUAL_TAGS
 
 
 class ImageInputUnsupported(RuntimeError):
@@ -1495,7 +1490,8 @@ class OllamaClient:
             "dual_model_installed": dual_installed,
             "dual_profile": self.dual.profile_id if self.requested_mode == "dual" else "standard",
             "dual_profiles": [
-                {"id": p.id, "label": p.label, "model": p.model, "context_tokens": p.context,
+                {"id": p.id, "label": p.label, "model": (tag := self.dual.profile_model(p)),
+                 "vision": tag == p.vision_model, "context_tokens": p.context,
                  "installed": self.dual.extra_installed(p),
                  # Switching releases Arfoxia's own weights first. Only preview
                  # the deficit when the snapshot has no models to reclaim.
@@ -1789,7 +1785,8 @@ class OllamaClient:
         is_dual = selected.tier == "dual"
         is_power = selected.tier == "power"
         is_gaming_gpu = selected.tier == "gaming_gpu"
-        text_only = is_dual and self.dual.extra_profile is not None
+        profile = self.dual.extra_profile if is_dual else None
+        text_only = profile is not None and selected.model != profile.vision_model
         if text_only:
             if any(message.get("images") and message.get("role") != "tool" for message in messages):
                 raise ImageInputUnsupported(
@@ -1998,8 +1995,9 @@ class OllamaClient:
             return response.json()
         # Ollama buffers tool arguments until the JSON is complete. At ~20 t/s
         # Obliterated can legitimately be silent for over 200 s on a 4K turn.
+        obliterated = EXTRA_DUAL_PROFILES["obliterated"]
         long_turn = coding or (
-            payload.get("tools") and payload["model"] == EXTRA_DUAL_PROFILES["obliterated"].model
+            payload.get("tools") and payload["model"] in (obliterated.model, obliterated.vision_model)
         )
         timeout = cls.LONG_TOOL_PROGRESS_TIMEOUT_SECONDS if long_turn else cls.TOOL_PROGRESS_TIMEOUT_SECONDS
         try:

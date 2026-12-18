@@ -15,7 +15,7 @@ import httpx
 import psutil
 
 from .config import CompanionConfig
-from .dual_profiles import DualProfile, EXTRA_DUAL_PROFILES, extra_model_store
+from .dual_profiles import DualProfile, EXTRA_DUAL_PROFILES, registered_model
 from .model_policy import GpuSnapshot, detect_game_processes, probe_nvidia_gpus
 
 
@@ -45,6 +45,7 @@ class DualGpuRuntime:
         self.config = config
         self.runtime_dir = runtime_dir
         self.profile_id = "standard"
+        self._active_tag: str | None = None
         self._baseline: tuple[int, int] | None = None
         self.process: subprocess.Popen | _AdoptedProcess | None = None
         self._lock = threading.RLock()
@@ -75,7 +76,14 @@ class DualGpuRuntime:
 
     @property
     def model(self) -> str:
-        return self.extra_profile.model if self.extra_profile else self.config.dual_model
+        return self.profile_model(self.extra_profile) if self.extra_profile else self.config.dual_model
+
+    def profile_model(self, profile: DualProfile) -> str:
+        # A local installation must not change the tag under a running server.
+        if self.profile_id == profile.id and self._active_tag:
+            return self._active_tag
+        registration = registered_model(self.runtime_dir, profile)
+        return registration[1] if registration else profile.model
 
     @property
     def tensor_split(self) -> str:
@@ -90,7 +98,7 @@ class DualGpuRuntime:
         return self.extra_profile.draft if self.extra_profile else self.DRAFT_TOKENS
 
     def extra_installed(self, profile: DualProfile) -> bool:
-        return extra_model_store(self.runtime_dir, profile) is not None
+        return registered_model(self.runtime_dir, profile) is not None
 
     def capacity_error(self, snapshot: GpuSnapshot, profile: DualProfile | None = None) -> str:
         """Preview an optional profile without changing the running one."""
@@ -101,7 +109,10 @@ class DualGpuRuntime:
             devices = self.devices(snapshot)
         except RuntimeError as exc:
             return str(exc)
-        for device, limit, required in zip(devices, self.EXTRA_LIMITS_MIB, profile.required_mib()):
+        ai, gaming = profile.required_mib()
+        if self.profile_model(profile) == profile.vision_model:
+            ai += profile.projector_mib  # CUDA0: projector plus image compute buffer.
+        for device, limit, required in zip(devices, self.EXTRA_LIMITS_MIB, (ai, gaming)):
             free = max(0, min(device.free_vram_mib, limit - device.effective_used_vram_mib))
             if free < required:
                 return (f"VRAM insuficiente en GPU {device.index}: faltan "
@@ -164,10 +175,14 @@ class DualGpuRuntime:
             "LLAMA_ARG_CTX_CHECKPOINTS": "0",
         })
         if profile := self.extra_profile:
-            store = extra_model_store(self.runtime_dir, profile)
-            if not store:
+            registration = registered_model(self.runtime_dir, profile)
+            if not registration:
                 raise RuntimeError(f"{profile.label} no está instalado en la biblioteca Dual.")
+            store, tag = registration
             environment["OLLAMA_MODELS"] = str(store)
+            if tag == profile.vision_model:
+                # Leave space for four attachments, tool history and generation.
+                environment["LLAMA_ARG_IMAGE_MAX_TOKENS"] = "1536"
         return environment
 
     def options(self) -> dict:
@@ -206,6 +221,9 @@ class DualGpuRuntime:
                 # A PID alone is never enough to adopt or terminate a process.
                 self.process = _AdoptedProcess(process)
                 self.profile_id = profile_id
+                if profile := self.extra_profile:
+                    self._active_tag = (profile.vision_model if data.get("model") == profile.vision_model
+                                        else profile.model)
                 return
         except (OSError, ValueError, KeyError, psutil.Error):
             pass
@@ -233,6 +251,7 @@ class DualGpuRuntime:
     def stop_sync(self, reason: str = "") -> None:
         with self._lock:
             process, self.process = self.process, None
+            self._active_tag = None
             self._baseline = None
             if reason:
                 self.last_error = reason
@@ -259,6 +278,7 @@ class DualGpuRuntime:
             raise RuntimeError("El modo Dual solo está disponible si no hay juegos activos y la comprobación funciona.")
         snapshot = await asyncio.to_thread(probe_nvidia_gpus)
         self.profile_id = profile_id
+        self._active_tag = None
         self._baseline = None
         environment = self.environment(snapshot)
         if error := self.capacity_error(snapshot):
@@ -277,6 +297,7 @@ class DualGpuRuntime:
                 log = self.log_path.open("a", encoding="utf-8")
             with self._lock:
                 self.last_error = ""
+                self._active_tag = self.model
                 self.last_warning = ""
                 self._last_guard_at = float("-inf")
                 self.process = subprocess.Popen(
@@ -289,7 +310,7 @@ class DualGpuRuntime:
                     owned = psutil.Process(self.process.pid)
                     self.marker.write_text(json.dumps({"pid": owned.pid,
                         "created": owned.create_time(), "exe": owned.exe(),
-                        "profile": self.profile_id}), encoding="utf-8")
+                        "profile": self.profile_id, "model": self.model}), encoding="utf-8")
             async with httpx.AsyncClient(timeout=2, trust_env=False) as client:
                 for _ in range(120):
                     if not self.owned:
@@ -344,6 +365,11 @@ class DualGpuRuntime:
 
     async def preload(self) -> None:
         async with httpx.AsyncClient(timeout=httpx.Timeout(900, connect=5), trust_env=False) as client:
+            if self.extra_profile and self.model == self.extra_profile.vision_model:
+                details = await client.post(f"{self.url}/api/show", json={"model": self.model})
+                details.raise_for_status()
+                if "vision" not in details.json().get("capabilities", []):
+                    raise RuntimeError("Ollama no reconoce el proyector de visión del perfil Dual.")
             loading = asyncio.create_task(client.post(f"{self.url}/api/generate", json={
                 "model": self.model, "prompt": "", "stream": False,
                 "keep_alive": -1, "options": self.options(),

@@ -115,6 +115,45 @@ def test_obliterated_preflight_uses_measured_weights_and_includes_desktop():
     assert "GPU 0: faltan 1 MiB" in runtime.capacity_error(snapshot(runtime.config, 5928, 639), profile)
 
 
+@pytest.mark.parametrize("name", ["qwen4", "obliterated"])
+def test_native_projector_is_pinned_and_reserves_gpu_memory(tmp_path, name):
+    profile = EXTRA_DUAL_PROFILES[name]
+    client = OllamaClient(CompanionConfig(), tmp_path)
+    runtime = client.dual
+    runtime.profile_id = name
+    store = tmp_path / "store"
+    model, tag = profile.vision_model.split(":")
+    manifest = store / "manifests-v2" / "ollama.com" / "library" / model / tag
+    manifest.parent.mkdir(parents=True)
+    receipt = tmp_path / "dual-model-library.json"
+    receipt.write_text(json.dumps({"store": str(store), "models": {name: profile.vision_model}}))
+    assert not runtime.extra_installed(profile)
+    manifest.write_text("{}")
+    assert runtime.extra_installed(profile)
+    assert runtime.model == profile.vision_model
+    assert runtime.environment(snapshot(client.config))["LLAMA_ARG_IMAGE_MAX_TOKENS"] == "1536"
+    remaining = 16311 - profile.required_mib()[0] - profile.projector_mib
+    assert not runtime.capacity_error(snapshot(client.config, remaining, 300))
+    assert "faltan 1 MiB" in runtime.capacity_error(snapshot(client.config, remaining + 1, 300))
+    runtime._active_tag = profile.vision_model
+    receipt.write_text(json.dumps({"store": str(store), "models": {name: "other:vision"}}))
+    assert not runtime.extra_installed(profile)
+    assert runtime.model == profile.vision_model
+
+
+def test_native_tag_without_vision_capability_does_not_load(monkeypatch):
+    runtime = DualGpuRuntime(CompanionConfig(), None)
+    runtime.profile_id = "qwen4"
+    runtime._active_tag = runtime.extra_profile.vision_model
+    def respond(request):
+        assert request.url.path == "/api/show"
+        return httpx.Response(200, json={"capabilities": ["completion", "tools"]})
+    original = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: original(transport=httpx.MockTransport(respond), **kw))
+    with pytest.raises(RuntimeError, match="proyector"):
+        asyncio.run(runtime.preload())
+
+
 def test_qwen4_preflight_reserves_space_for_16k_cache():
     runtime = DualGpuRuntime(CompanionConfig(), None)
     runtime.profile_id = "qwen4"

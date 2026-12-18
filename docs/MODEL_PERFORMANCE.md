@@ -120,18 +120,22 @@ herramientas del modelo ni ejecutan su texto.
 
 Estas fuentes describen el funcionamiento; las velocidades de arriba son
 mediciones locales, no cifras tomadas de las fuentes ni garantías comerciales.
-# Perfiles Dual opcionales (texto)
+# Perfiles Dual opcionales (texto y visión nativa)
 
 No sustituyen el Dual original. El perfil Qwen 4 requiere la edición GGUF
 [compacta de aretaic](https://huggingface.co/aretaic/Qwen4-35B-A3B-19GiB-GGUF):
 el [paquete de Ollama](https://ollama.com/library/qwen4/tags) ocupa unos 36–37 GB,
 por encima de los 24 GB de VRAM conjuntos. Obliterated usa el
 [Qwen 3.8 27B Q4_K_M de mradermacher](https://huggingface.co/mradermacher/Qwen3.8-27B-OBLITERATED-GGUF).
-Son conversiones de terceros y no incluyen proyector de imagen en Arfoxia.
-Comparten las herramientas y los permisos del Dual estándar, incluido el
-modo de programación. Pueden tomar y entregar capturas, pero no pueden
-interpretar sus píxeles: para validación visual o adjuntos de imagen, usa
-el Dual estándar.
+Son conversiones de terceros. Ambos perfiles comparten las herramientas y
+los permisos del Dual estándar, incluido el modo de programación. Con
+`--vision`, Ollama asocia los mismos pesos con el proyector nativo
+[F16 de Qwen 4](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/blob/3260a77d6f04ad2a5b227b1915b6a1d148140fad/mmproj-F16.gguf)
+o [Q8 de Obliterated](https://huggingface.co/mradermacher/Qwen3.8-27B-OBLITERATED-GGUF/blob/dbbce297ddae630724fe47ca14107659497f03de/Qwen3.8-27B-OBLITERATED.mmproj-Q8_0.gguf).
+El modelo elegido recibe los píxeles del adjunto directamente en el chat,
+sin otro modelo ni un servicio externo. El instalador conserva la etiqueta
+de texto y registra otra terminada en `-vision`. Sin proyector, el chat
+explica la limitación en vez de interpretar una imagen que no ha recibido.
 
 | Perfil | GGUF | Reparto inicial 16/8 GB | Contexto de Arfoxia | Batch |
 |---|---:|---:|---:|---:|
@@ -145,6 +149,11 @@ de noviembre del 4B corresponden a la ventana anterior de 4.096 tokens.
 La comprobación previa de Dual estima también la caché KV Q8 de atención
 completa (170 MiB en Qwen 4 y 544 MiB en Obliterated a 16.384 tokens).
 En Qwen 4 se suman 42,5 MiB de caché del indexador.
+Para visión se reservan además 1.120 MiB en Qwen 4 o 864 MiB en Obliterated
+en la GPU de 16 GB (proyector y cálculo). Se limita la resolución dinámica
+a 1.536 tokens por imagen dentro de la ventana compartida. En pruebas locales
+ambos perfiles transcribieron el texto e identificaron correctamente dos
+figuras, sus colores y posiciones en un PNG de 640 × 360.
 
 El reparto es un objetivo por capas, no un porcentaje exacto de bytes.
 En Obliterated, el reparto 65/35 cargó 66/66 capas en GPU y situó la salida
@@ -201,10 +210,14 @@ Instala desde la raíz con Ollama actualizado y una carpeta dedicada en una
 unidad con espacio para los GGUF, las copias importadas y el margen libre:
 
 ```powershell
-.venv/Scripts/python.exe scripts/install_dual_models.py --directory D:/ArfoxiaDualModels --profile all
+.venv/Scripts/python.exe scripts/install_dual_models.py --directory D:/ArfoxiaDualModels --profile all --vision
 ```
 
-Puedes usar `--profile obliterated` o `--profile qwen4`. Reejecutar reanuda
+Con los modelos de texto ya instalados, esta orden solo descarga los dos
+proyectores (1,53 GB en total). La nueva etiqueta se emplea al volver a
+activar el perfil; no sustituye un modelo en uso. Omite `--vision` para
+una instalación inicial de texto. Puedes usar `--profile obliterated` o
+`--profile qwen4`. Reejecutar reanuda
 un archivo parcial válido. Se verifican tamaños y SHA‑256; el importador usa
 un Ollama temporal en loopback sin cargar los pesos en las GPU. La UI
 detecta los modelos registrados en la biblioteca local, sin copiar modelos

@@ -6,6 +6,15 @@ y las versiones del proyecto siguen versionado semántico.
 
 ## [Sin publicar]
 
+### Añadido — Visión nativa en Qwen 4 y Qwen 3.8 Obliterated — 2026-12-18
+
+- Los perfiles Dual con proyector analizan adjuntos y capturas directamente,
+  sin cambiar de modelo. Mantienen las herramientas, la recuperación de
+  llamadas incompletas, las dos GPU y los 16.384 tokens de contexto.
+- El instalador admite `--vision`, verifica los proyectores y reutiliza los
+  pesos existentes. El gestor reserva VRAM para visión y Expo Go distingue
+  las instalaciones con visión de las que solo admiten texto.
+
 ### Corregido — Proyectos 3D incompletos y capturas en perfiles de texto — 2026-12-18
 
 - Arfoxia descarta las escrituras y comandos que copian notas internas de
