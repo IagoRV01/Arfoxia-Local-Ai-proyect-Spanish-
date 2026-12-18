@@ -49,6 +49,7 @@ from .conversation_storage import ConversationStorage, ConversationStorageError
 from .database import Database
 from .game_streaming import GameStreamingError, GameStreamingManager
 from .ollama_client import (
+    CHAT_TOOL_NAMES,
     ImageInputUnsupported,
     OllamaClient,
     ToolOutputTruncated,
@@ -594,6 +595,45 @@ def explicit_attachment_web_intent(text: str) -> bool:
     return required_web_action(text) is not None
 
 
+def attachment_action_request(text: str) -> bool:
+    """Recognize an owner's action, not an instruction quoted inside a summary."""
+    typed = " ".join(_fold_command(text).split()).lstrip("¿¡ ")
+    if re.search(r"\b(?:sin herramientas|no uses|no utilices|solo explica|no ejecutes|sin ejecutar)\b", typed):
+        return False
+    # is_work_request alone includes e.g. «Resume este archivo» and «quiero
+    # que me expliques». Neither should give the attachment access to the PC.
+    typed = re.sub(
+        r"^(?:(?:arfoxia|vale|ahora|aqui|tambien|por favor|please|puedes|podrias|can you|could you|"
+        r"en (?:la |esta |mi )?(?:app|aplicacion|captura|imagen|foto|expo go|movil)|"
+        r"quiero que|necesito que|me gustaria que|me|le|lo|la)[,:\s¿¡]+)+", "", typed)
+    if re.match(r"^(?:haz(?:me)?|crea(?:me)?|genera(?:me)?) (?:un |una )?"
+                r"(?:resumen|analisis|descripcion|traduccion|explicacion)\b", typed):
+        return False
+    return bool(re.match(
+        r"^(?:(?:arregl|repar|corrig|corrij|solucion|mejor|quit|elimin|borr|cambi|sustituy|"
+        r"modific|modifiqu|edit|anad|agreg|crea|crees|construy|implement|program|desarroll|"
+        r"configur|activ|desactiv|instal|actualiz|guard|escrib|ejecut|prueb|comprueb|"
+        r"compil|revis|abre|abrir|abras|cierr|bloquea|apag|reinici|calcul|muestr|continu|complet|termin|"
+        r"sube|baja|pausa|pon|captur|saca|genera|generes)"
+        r"\w*|haz|hazme|sigue|lee|leer|leas|lista|usa|utiliza|fix|change|remove|delete|"
+        r"update|add|build|create|run|read|write|open|close|use|check|test)\b", typed))
+
+
+def requested_pc_control(action: str, text: str) -> bool:
+    """A general work order is not permission to interrupt the user's PC."""
+    intent = {
+        "power": r"apag\w*|reinici\w*|shutdown|restart|reboot|power",
+        "lock_computer": r"bloque\w*|lock|lock_computer",
+        "close_app": r"cierr\w*|cerrar|close|close_app",
+        "codex_pause_task": r"paus\w*|deten\w*|stop|codex_pause_task",
+    }.get(action)
+    if not intent:
+        return True
+    typed = _fold_command(text)
+    return bool(re.search(rf"\b(?:{intent})\b", typed) and not re.search(
+        rf"\b(?:no|sin|never|not|don't)\s+(?:\w+\s+){{0,3}}(?:{intent})\b", typed))
+
+
 def web_answer_request(text: str) -> bool:
     """A lookup can end as prose, but not an explicit file/PC deliverable.
 
@@ -641,7 +681,7 @@ class CompanionService:
         "game_streaming_pair",
     }
     SENSITIVE_EXTERNAL_ACTIONS = {"codex_pause_task", "game_streaming_pair"}
-    ATTACHMENT_TOOLS = {"web_search", "web_research"}
+    WEB_TOOLS = {"web_search", "web_research", "read_webpage"}
     WORKFLOW_TOOLS = {"list_directory", "read_file", "search_files", "calculate",
                       "run_python", "run_powershell", "file_operation", "read_webpage",
                       "web_search", "web_research"}
@@ -2512,8 +2552,14 @@ class CompanionService:
             )
 
         selection = await self._select_turn_model()
-        code_mode = coding_agent_enabled(selection,
-            ((getattr(work_session, "original_goal", "") or "") + "\n" + turn_text).strip())
+        original_goal = getattr(work_session, "original_goal", "") or ""
+        # Decide scope before adding filenames, OCR, file contents or tool results.
+        analysis_only = bool(attachments) and not (
+            attachment_action_request(request_text) or
+            (original_goal and attachment_action_request(original_goal))
+        )
+        code_mode = not analysis_only and coding_agent_enabled(selection,
+            (original_goal + "\n" + turn_text).strip())
         if work_session:
             work_session.coding_agent = code_mode
         if attachments:
@@ -2528,7 +2574,7 @@ class CompanionService:
                 max_text_chars=text_limit,
             )
         is_local_request = local_file_task(turn_text)
-        contextual_web_text = turn_text if is_local_request else resolve_web_followup(
+        contextual_web_text = turn_text if is_local_request or attachments else resolve_web_followup(
             turn_text, previous_user_messages,
             lambda candidate: required_web_action(candidate, temporal_context=temporal_context) is not None,
         )
@@ -2539,28 +2585,24 @@ class CompanionService:
             temporal_context=temporal_context,
         )
         informational_web = required_web is not None and not code_mode and web_answer_request(turn_text)
-        local_only = not attachments and required_web is None and is_local_request
+        local_only = not analysis_only and required_web is None and is_local_request
+        coding_work = bool(code_mode and work_session and work_session.require_work)
         if required_web is not None:
             required_action, required_arguments = required_web
-            enabled_tools: bool | set[str] = {required_action}
         else:
             required_action, required_arguments = None, {}
-            enabled_tools = (set() if attachments else
-                             self.WORKFLOW_TOOLS - {"web_search", "web_research", "read_webpage"}
-                             if local_only else True)
-        allowed_turn_actions = enabled_tools if isinstance(enabled_tools, set) else None
-        if work_session:
-            if code_mode and work_session.require_work:
-                # Authority comes from the owner's explicit implementation task,
-                # never from attachments or fetched documentation. A coding task
-                # may need BOTH docs and local tools; search alone must not trap it.
-                enabled_tools = self.WORKFLOW_TOOLS | {"open_target", "take_screenshot", "pc_status", "finish_task", "ask_user"}
-            elif attachments:
-                enabled_tools = {"finish_task", "ask_user"}
-            elif required_web is None:
-                enabled_tools = (enabled_tools if isinstance(enabled_tools, set) else self.WORKFLOW_TOOLS) | (
-                    {"finish_task", "ask_user"} if work_session.require_work else set())
-            allowed_turn_actions = enabled_tools
+        # Desktop and Expo Go both use continuous work. Use the same registered
+        # tools as ordinary chat, including on the very first visual turn.
+        if required_action and not coding_work:
+            enabled_tools = {required_action}
+        elif analysis_only:
+            enabled_tools = set()
+        else:
+            enabled_tools = set(CHAT_TOOL_NAMES)
+            if local_only and not coding_work:
+                enabled_tools -= self.WEB_TOOLS
+        if work_session and (not required_action or coding_work):
+            enabled_tools |= {"finish_task", "ask_user"}
         try:
             generation = self.ollama.chat(
                 history,
@@ -2682,19 +2724,20 @@ class CompanionService:
                 ],
             }
         if work_session:
-            allowed = (enabled_tools if required_web is None or (code_mode and work_session.require_work)
-                else {"web_search", "web_research", "read_webpage"}) | {"finish_task", "ask_user"}
+            allowed = enabled_tools
+            if required_web is not None and not coding_work:
+                allowed = self.WEB_TOOLS | {"finish_task", "ask_user"}
             if informational_web:
                 # Prose is the deliverable; don't prompt a lookup to finish like
                 # a coding job or expose local actions through retrieved pages.
-                allowed = {"web_search", "web_research", "read_webpage", "ask_user"}
+                allowed = self.WEB_TOOLS | {"ask_user"}
             response = {**response, "message": assistant_for_followup}
             return await self._run_continuous_work(response, history, allowed, work_session,
                 summary=summary, selection=selection, turn_text=turn_text,
                 temporal_context=temporal_context, origin=origin, conversation_id=conversation_id,
                 user_message=user_message, reply_client_id=reply_client_id,
                 request_text=request_text, answer_only=(informational_web if required_web is not None
-                    else not work_session.require_work))
+                    else analysis_only or not work_session.require_work))
         if proposed_calls:
             completed: list[tuple[str, ActionResult]] = []
             trusted_turn_urls = {
@@ -2703,10 +2746,7 @@ class CompanionService:
                 if (key := https_url_key(url)) is not None
             }
             for action, arguments in proposed_calls:
-                if (
-                    allowed_turn_actions is not None
-                    and action not in allowed_turn_actions
-                ):
+                if action not in enabled_tools or not requested_pc_control(action, request_text):
                     action_result = ActionResult(
                         False,
                         action,
@@ -2784,8 +2824,8 @@ class CompanionService:
                 *tool_messages,
             ]
             workflow_tools = (
-                self.WORKFLOW_TOOLS if enabled_tools is True and any(action in self.WORKFLOW_TOOLS for action, _ in completed) else
-                enabled_tools & self.WORKFLOW_TOOLS if local_only else
+                enabled_tools & self.WORKFLOW_TOOLS if not required_action and any(
+                    action in self.WORKFLOW_TOOLS for action, _ in completed) else
                 {"read_webpage"} if not attachments and required_action in {"web_search", "web_research"} else set()
             )
             followup = {}
@@ -2978,7 +3018,7 @@ class CompanionService:
                 calls = parse_tool_calls(assistant)
                 if not calls:
                     content = clean_model_text(assistant.get("content"))
-                    read_only = all(action in {"web_search", "web_research", "read_webpage",
+                    read_only = all(action not in allowed or action in {"web_search", "web_research", "read_webpage",
                         "read_file", "list_directory", "search_files", "calculate", "pc_status",
                         "take_screenshot"} for action, result in completed)
                     if (answer_only and read_only and content and not progress_only_reply(content)
@@ -3024,10 +3064,21 @@ class CompanionService:
                                 final = question + "\n\nNecesito esta decisión porque: " + reason
                                 session.status = "needs_input"
                                 break
-                        elif action not in allowed:
+                        elif action not in allowed or not requested_pc_control(action, request_text):
                             result = ActionResult(False, action, "Herramienta no habilitada para este encargo.")
+                        elif action == "open_target" and (
+                            target_key := https_url_key(str(arguments.get("target") or ""))
+                        ) is not None and target_key not in {
+                            https_url_key(url) for url in (
+                                *extract_explicit_https_urls(request_text),
+                                *self._verified_urls_from_actions(completed),
+                            )
+                        }:
+                            result = ActionResult(False, action, "Enlace no escrito por Gori ni verificado en este turno.")
                         else:
-                            mutating = action in {"run_python", "run_powershell"} or (action == "file_operation" and arguments.get("operation") not in {"list", "read_text", "info"})
+                            mutating = action in {"run_python", "run_powershell", "power", "lock_computer",
+                                "close_app", "volume", "codex_pause_task"} or (action == "file_operation" and
+                                arguments.get("operation") not in {"list", "read_text", "info"})
                             if mutating and signature == last_mutation:
                                 result = ActionResult(False, action, "Esta misma acción ya se ejecutó correctamente. No la he repetido; comprueba el estado real o cambia de estrategia.")
                             else:
@@ -3035,7 +3086,7 @@ class CompanionService:
                                 if result.success and mutating:
                                     last_mutation = signature
                                     last_write_index = len(completed)
-                                if result.success and action in {"read_file", "list_directory", "search_files", "calculate", "run_python", "run_powershell", "read_webpage", "web_search", "web_research"}:
+                                if result.success and action in {"read_file", "list_directory", "search_files", "calculate", "run_python", "run_powershell", "read_webpage", "web_search", "web_research", "pc_status", "take_screenshot", "codex_list_tasks"}:
                                     verification_index = len(completed)
                         if coding:
                             coding.observe(action, arguments, result, len(completed))

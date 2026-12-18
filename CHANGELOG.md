@@ -6,6 +6,15 @@ y las versiones del proyecto siguen versionado semántico.
 
 ## [Sin publicar]
 
+### Corregido — Herramientas con adjuntos en escritorio y Expo Go — 2026-12-18
+
+- Los encargos escritos con capturas o archivos conservan las herramientas
+  del chat durante la ejecución y la comprobación, aunque no se active el
+  modo de programación. El escritorio y Expo Go usan el mismo catálogo.
+- Se respetan los permisos locales, las consultas solo web y el análisis
+  de adjuntos sin órdenes. Un archivo no autoriza por sí solo abrir enlaces
+  ni interrumpir el PC.
+
 ### Añadido — Visión nativa en Qwen 4 y Qwen 3.8 Obliterated — 2026-12-18
 
 - Los perfiles Dual con proyector analizan adjuntos y capturas directamente,
