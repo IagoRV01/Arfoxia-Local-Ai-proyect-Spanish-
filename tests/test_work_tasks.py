@@ -63,6 +63,46 @@ def test_more_than_six_rounds_and_one_chat(tmp_path):
         service.close()
 
 
+@pytest.mark.parametrize("recovered", [True, False])
+def test_qwen4_continuous_work_keeps_completed_steps_after_truncation(tmp_path, monkeypatch, recovered):
+    from glaceon_companion.dual_gpu import DualGpuRuntime
+    from glaceon_companion.model_policy import GpuSnapshot
+
+    service = make_service(tmp_path)
+    service.ollama.dual.profile_id = "qwen4"
+    monkeypatch.setattr(DualGpuRuntime, "owned", property(lambda _: True))
+
+    async def select():
+        return service.ollama._dual_selection(GpuSnapshot(devices=()))
+
+    monkeypatch.setattr(service, "_select_turn_model", select)
+    requests = []
+
+    def respond(request):
+        requests.append(json.loads(request.content))
+        if len(requests) == 1:
+            return httpx.Response(200, json={**call("calculate", {"expression": "2+3"}), "done": True})
+        if len(requests) == 3 and recovered:
+            return httpx.Response(200, json={**finish(), "done": True})
+        return httpx.Response(500, json={"error":
+            'llama-server returned invalid tool call arguments for "finish_task": unexpected end of JSON input'})
+
+    original = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: original(transport=httpx.MockTransport(respond), **kw))
+    try:
+        row = wait_result(service, start(service))
+        assert row["status"] == ("completed" if recovered else "blocked")
+        result = row["result"]
+        assert len(requests) == 3
+        assert requests[1]["messages"][1:] == requests[2]["messages"][1:]
+        assert requests[2]["messages"][-1]["role"] == "tool"
+        assert len(result["action_results"]) == 1
+        assert result["recovery_reason"] == "truncated_tool_call"
+        assert not result.get("offline")
+    finally:
+        service.close()
+
+
 def test_http_error_after_tool_reports_status_without_replaying_work(tmp_path):
     class Interrupted(FakeOllama):
         async def chat(self, *args, **kwargs):

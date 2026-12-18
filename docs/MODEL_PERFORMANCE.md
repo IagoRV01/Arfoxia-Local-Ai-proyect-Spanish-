@@ -165,6 +165,21 @@ Prueba local con el modelo ya caliente: recuperó correctamente una clave
 al inicio de 16.360 tokens de entrada (12,77 s de lectura y 0,22 s para
 9 tokens de salida). Es una prueba de contexto, no de velocidad sostenida.
 
+#### Qwen 4: salida y llamadas largas
+
+La ventana de 16.384 tokens se comparte entre entrada, razonamiento y salida.
+El límite de generación por turno sube de 2.048 a 4.096. En una prueba local,
+Ollama devolvió HTTP 500 al truncar los argumentos JSON de `file_operation`
+en 2.048 tokens. Con 4.096 disponibles, la misma llamada terminó en 3.223
+tokens y contenía los 820 números esperados. No se ejecutó la operación.
+
+Arfoxia pide un solo paso por turno. Si Ollama notifica fin prematuro del
+JSON de una herramienta o `done_reason: length`, descarta el turno antes de
+despachar acciones y vuelve a pedir solo el paso pendiente una vez, sin
+razonamiento y con hasta 6.144 tokens si caben en la ventana. Los resultados
+anteriores se conservan. Si vuelve a cortarse, bloquea el encargo sin ejecutar
+fragmentos. Otros errores HTTP no activan esta recuperación.
+
 Ambos perfiles usan Flash Attention y caché KV Q8, sin borrador especulativo.
 Al activar, Arfoxia
 comprueba el espacio libre, la residencia de las capas en GPU y el uso de

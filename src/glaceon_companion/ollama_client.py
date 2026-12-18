@@ -739,6 +739,17 @@ def build_system_prompt(
     )
 
 
+class ToolOutputTruncated(httpx.HTTPError):
+    """A tool-enabled turn ran out of output; no calls from it were dispatched."""
+
+
+def _truncated_arguments(error: object) -> bool:
+    return isinstance(error, str) and bool(re.fullmatch(
+        r'llama-server returned invalid tool call arguments for "[\w.-]+": unexpected end of JSON input',
+        error.strip(),
+    ))
+
+
 class OllamaClient:
     def __init__(
         self,
@@ -1854,6 +1865,12 @@ class OllamaClient:
             payload["tools"] = tool_definitions
             if code_mode:
                 payload["messages"][0]["content"] += "\n\n" + CODING_PROMPT
+            if is_dual and self.dual.profile_id == "qwen4":
+                payload["messages"][0]["content"] += (
+                    "\nPara trabajos largos, genera una sola llamada completa por turno. "
+                    "Divide el código en bloques de hasta 3000 caracteres. Guarda cada bloque "
+                    "y espera su resultado antes de continuar. No repitas pasos ya realizados."
+                )
             if any(tool["function"]["name"] == "finish_task" for tool in tool_definitions):
                 payload["messages"][0]["content"] += (
                     "\n\nMODO TRABAJO CONTINUO: para un encargo, actúa en pasos pequeños hasta "
@@ -1898,12 +1915,12 @@ class OllamaClient:
             result = await self._chat_generation(client, url, payload, guarded=guarded, **generation_options)
             message = result.get("message") or {}
             empty = not str(message.get("content") or "").strip() and not message.get("tool_calls")
-            if is_dual and not execution_recovery and empty:
+            if is_dual and not execution_recovery and empty and not result.get("execution_recovery"):
                 reason = result.get("recovery_reason", "empty_generation")
                 payload["think"] = False
                 result = await self._chat_generation(client, url, payload, guarded=False, **generation_options)
                 result["execution_recovery"] = True
-                result["recovery_reason"] = reason
+                result.setdefault("recovery_reason", reason)
             elif execution_recovery:
                 result["execution_recovery"] = True
             return result
@@ -1913,6 +1930,51 @@ class OllamaClient:
 
     @classmethod
     async def _chat_generation(cls, client, url, payload, *, guarded, coding=False):
+        if not payload.get("tools") or payload["model"] != EXTRA_DUAL_PROFILES["qwen4"].model:
+            return await cls._generate_once(client, url, payload, guarded=guarded, coding=coding)
+
+        # A partial JSON object is not a command. Discard the entire model turn
+        # (even earlier calls in that stream) before a single, smaller replan.
+        try:
+            return await cls._qwen4_tool_turn(client, url, payload, guarded=guarded, coding=coding)
+        except ToolOutputTruncated:
+            system, *history = payload["messages"]
+            retry = {
+                **payload, "think": False,
+                "options": {**payload["options"], "num_predict": 6144},
+                "messages": [{**system, "content": system["content"] + (
+                    "\nLa última generación quedó incompleta y se descartó sin ejecutar nada. "
+                    "Conserva el progreso verificado. Genera solo el siguiente paso pendiente "
+                    "en una llamada breve y completa, con hasta 1500 caracteres de contenido. "
+                    "No repitas acciones confirmadas. No cambian los permisos."
+                )}, *history],
+            }
+            result = await cls._qwen4_tool_turn(client, url, retry, guarded=False, coding=coding)
+            result.update(execution_recovery=True, recovery_reason="truncated_tool_call")
+            return result
+
+    @classmethod
+    async def _qwen4_tool_turn(cls, client, url, payload, *, guarded, coding):
+        try:
+            result = await cls._generate_once(client, url, payload, guarded=guarded, coding=coding)
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code != 500:
+                raise
+            try:
+                body = exc.response.json()
+            except ValueError:
+                body = None
+            if not isinstance(body, dict) or not _truncated_arguments(body.get("error")):
+                raise
+            raise ToolOutputTruncated("Argumentos de herramienta incompletos.") from exc
+        if result.get("done_reason") == "length":
+            raise ToolOutputTruncated("Se agotó la salida del turno de herramientas.")
+        if result.get("done") is False:
+            raise httpx.HTTPError("Ollama no confirmó el fin de la generación.")
+        return result
+
+    @classmethod
+    async def _generate_once(cls, client, url, payload, *, guarded, coding):
         if not guarded:
             response = await client.post(url, json=payload)
             response.raise_for_status()
@@ -1933,6 +1995,9 @@ class OllamaClient:
         result = {}
         chunks = 0
         async with client.stream("POST", url, json=streamed) as response:
+            if response.status_code == 500:
+                # The response body is no longer readable after exiting stream().
+                await response.aread()
             response.raise_for_status()
             legacy_json = "ndjson" not in response.headers.get("content-type", "")
             async for line in response.aiter_lines():
@@ -1946,6 +2011,9 @@ class OllamaClient:
                     raise httpx.HTTPError("Ollama devolvió un fragmento de generación inválido.")
                 chunks += 1
                 if chunk.get("error"):
+                    if (payload.get("tools") and payload["model"] == EXTRA_DUAL_PROFILES["qwen4"].model
+                            and _truncated_arguments(chunk["error"])):
+                        raise ToolOutputTruncated("Argumentos de herramienta incompletos.")
                     raise httpx.HTTPError("Ollama devolvió un error durante la generación.")
                 part = chunk.get("message") or {}
                 message["content"] += str(part.get("content") or "")

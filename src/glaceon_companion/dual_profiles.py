@@ -36,7 +36,7 @@ EXTRA_DUAL_PROFILES = {
         # Measured 25/15 repeating layers + output on gaming. Input embeddings
         # stay in CUDA_Host. Include both attention and indexer Q8 caches.
         DualProfile("qwen4", "Qwen 4 35B-A3B · compacto", "arfoxia-qwen4-35b:compact",
-                    16384, "59,41", 64, 0, 2048, (10143, 5867),
+                    16384, "59,41", 64, 0, 4096, (10143, 5867),
                     kv_mib_per_1k=((102 + 25.5) / 16, (68 + 17) / 16), overhead_mib=512),
     )
 }

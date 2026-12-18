@@ -6,6 +6,14 @@ y las versiones del proyecto siguen versionado semántico.
 
 ## [Sin publicar]
 
+### Corregido — Encargos largos con Qwen 4 Dual — 2026-12-18
+
+- Amplía la salida de 2.048 a 4.096 tokens por turno y divide los encargos
+  en llamadas más pequeñas. Mantiene el contexto de 16.384 y el reparto 59/41.
+- Si Ollama corta los argumentos de una herramienta, Arfoxia descarta la
+  generación incompleta y pide una vez el siguiente paso, con hasta 6.144
+  tokens. Conserva los resultados previos y no ejecuta comandos parciales.
+
 ### Mejorado — Qwen 3.8 Obliterated y seguimiento de encargos — 2026-12-18
 
 - Cambia el reparto Dual de 72/28 a 65/35 con 16.384 tokens. La comprobación

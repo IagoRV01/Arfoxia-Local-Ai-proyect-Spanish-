@@ -9,7 +9,7 @@ from glaceon_companion.config import CompanionConfig
 from glaceon_companion.dual_gpu import DualGpuRuntime
 from glaceon_companion.dual_profiles import EXTRA_DUAL_PROFILES
 from glaceon_companion.model_policy import GameSnapshot, GpuDevice, GpuSnapshot
-from glaceon_companion.ollama_client import OllamaClient
+from glaceon_companion.ollama_client import OllamaClient, ToolOutputTruncated
 
 
 def snapshot(config, ai_used=14500, gaming_used=5000):
@@ -149,6 +149,7 @@ def test_qwen4_preload_and_chat_request_same_expanded_context(monkeypatch):
                             selection=client._dual_selection(snapshot(client.config))))
     assert requests["/api/generate"]["options"] == requests["/api/chat"]["options"]
     assert requests["/api/chat"]["options"]["num_ctx"] == 16384
+    assert requests["/api/chat"]["options"]["num_predict"] == 4096
     assert requests["/api/chat"]["model"] == EXTRA_DUAL_PROFILES["qwen4"].model
 
 
@@ -287,6 +288,79 @@ def test_recovery_does_not_adopt_reused_pid(tmp_path, monkeypatch):
     runtime = DualGpuRuntime(CompanionConfig(), tmp_path)
     assert not runtime.owned
     assert not runtime.marker.exists()
+
+
+TRUNCATED = 'llama-server returned invalid tool call arguments for "file_operation": unexpected end of JSON input'
+
+
+@pytest.mark.parametrize("failure", ["http", "stream", "length", "already_recovering"])
+def test_qwen4_discards_incomplete_turn_and_replans_only_next_step(monkeypatch, failure):
+    client = OllamaClient(CompanionConfig())
+    client.dual.profile_id = "qwen4"
+    monkeypatch.setattr(DualGpuRuntime, "owned", property(lambda _: True))
+    requests = []
+    partial = {"function": {"name": "file_operation", "arguments": {"content": "partial"}}}
+    complete = {"function": {"name": "calculate", "arguments": {"expression": "2+2"}}}
+
+    def respond(request):
+        requests.append(json.loads(request.content))
+        if len(requests) == 1:
+            if failure in ("http", "already_recovering"):
+                return httpx.Response(500, json={"error": TRUNCATED})
+            end = {"error": TRUNCATED} if failure == "stream" else {"done": True, "done_reason": "length"}
+            chunks = [{"message": {"tool_calls": [partial]}}, end]
+            return httpx.Response(200, text="\n".join(map(json.dumps, chunks)),
+                                  headers={"content-type": "application/x-ndjson"})
+        return httpx.Response(200, json={"done": True, "message": {"tool_calls": [complete]}})
+
+    original = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: original(transport=httpx.MockTransport(respond), **kw))
+    result = asyncio.run(client.chat([{"role": "user", "content": "Calcula"}], "bien",
+        selection=client._dual_selection(snapshot(client.config)), execution_recovery=failure == "already_recovering"))
+    first, retry = requests
+    assert retry["think"] is False
+    assert retry["tools"] == first["tools"]
+    assert retry["messages"][1:] == first["messages"][1:]
+    assert retry["options"] == {**first["options"], "num_predict": 6144}
+    assert result["recovery_reason"] == "truncated_tool_call"
+    assert result["message"]["tool_calls"] == [complete]
+
+
+def test_qwen4_never_dispatches_an_unfinished_recovery(monkeypatch):
+    client = OllamaClient(CompanionConfig())
+    client.dual.profile_id = "qwen4"
+    monkeypatch.setattr(DualGpuRuntime, "owned", property(lambda _: True))
+    responses = iter([
+        httpx.Response(500, json={"error": TRUNCATED}),
+        httpx.Response(200, json={"done": False, "message": {"tool_calls": [
+            {"function": {"name": "file_operation", "arguments": {"operation": "write_text"}}}
+        ]}}),
+    ])
+    original = httpx.AsyncClient
+    transport = httpx.MockTransport(lambda _: next(responses))
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: original(transport=transport, **kw))
+    with pytest.raises(httpx.HTTPError, match="no confirmó"):
+        asyncio.run(client.chat([], "bien", selection=client._dual_selection(snapshot(client.config))))
+
+
+@pytest.mark.parametrize("profile,error,count", [
+    ("qwen4", TRUNCATED, 2), ("qwen4", "other failure", 1), ("obliterated", TRUNCATED, 1),
+])
+def test_tool_recovery_is_bounded_and_specific_to_qwen4(monkeypatch, profile, error, count):
+    client = OllamaClient(CompanionConfig())
+    client.dual.profile_id = profile
+    monkeypatch.setattr(DualGpuRuntime, "owned", property(lambda _: True))
+    requests = []
+
+    def respond(request):
+        requests.append(request)
+        return httpx.Response(500, json={"error": error})
+
+    original = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: original(transport=httpx.MockTransport(respond), **kw))
+    with pytest.raises(ToolOutputTruncated if count == 2 else httpx.HTTPStatusError):
+        asyncio.run(client.chat([], "bien", selection=client._dual_selection(snapshot(client.config))))
+    assert len(requests) == count
 
 
 def test_dual_start_refuses_game_without_starting_process(monkeypatch):

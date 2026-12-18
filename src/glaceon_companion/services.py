@@ -50,6 +50,7 @@ from .database import Database
 from .game_streaming import GameStreamingError, GameStreamingManager
 from .ollama_client import (
     OllamaClient,
+    ToolOutputTruncated,
     clean_model_text,
     detect_message_language,
     parse_tool_calls,
@@ -2587,7 +2588,13 @@ class CompanionService:
                 pass
             else:
                 model_metadata = self._model_metadata(selection)
-                if isinstance(exc, httpx.HTTPStatusError):
+                if isinstance(exc, ToolOutputTruncated):
+                    message = (
+                        "El modelo agotó la salida incluso al pedir un paso más corto. "
+                        "No he ejecutado la llamada incompleta."
+                    )
+                    model_metadata.update(generation_limit_reached=True, task_status="blocked")
+                elif isinstance(exc, httpx.HTTPStatusError):
                     status = exc.response.status_code
                     message = (
                         f"Ollama respondió con un error (HTTP {status}) al procesar el mensaje. "
@@ -3050,6 +3057,13 @@ class CompanionService:
                 recovery_reason = recovery_reason or response.get("recovery_reason")
         except WorkStopped as exc:
             session.status, final = exc.status, exc.message
+        except ToolOutputTruncated:
+            session.status = "blocked"
+            recovery, recovery_reason = True, "truncated_tool_call"
+            final = (
+                "El modelo no pudo completar el siguiente paso ni con una llamada más corta. "
+                "He descartado la salida incompleta y conservado el progreso anterior."
+            )
         except httpx.HTTPStatusError as exc:
             session.status = "blocked"
             model_http_status = exc.response.status_code
