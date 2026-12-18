@@ -49,6 +49,7 @@ from .conversation_storage import ConversationStorage, ConversationStorageError
 from .database import Database
 from .game_streaming import GameStreamingError, GameStreamingManager
 from .ollama_client import (
+    ImageInputUnsupported,
     OllamaClient,
     ToolOutputTruncated,
     clean_model_text,
@@ -61,7 +62,7 @@ from .privileges import is_administrator
 from .search_context import compact_search_query, resolve_web_followup
 from .pet_commands import posture_command
 from .work_tasks import WorkTasks, WorkSession, WorkStopped, is_work_request
-from .coding_agent import CodingEvidence, enabled as coding_agent_enabled, compact_screenshots
+from .coding_agent import CodingEvidence, enabled as coding_agent_enabled, compact_screenshots, has_context_note
 from .project_previews import ProjectPreviews
 from .temporal import (
     TemporalContext,
@@ -1372,6 +1373,16 @@ class CompanionService:
     ) -> ActionResult:
         """Call the action boundary while retaining older injected test/client shims."""
 
+        # Reject the entire call before dispatch, including before authorization.
+        # Keep old_text usable as an anchor when repairing a damaged file.
+        if action in {"file_operation", "run_python", "run_powershell"} and any(
+            isinstance(value, str) and has_context_note(value)
+            for key, value in arguments.items() if key in {"content", "new_text", "code", "command"}
+        ):
+            return ActionResult(False, action,
+                "Acción descartada: contiene una nota de contexto en lugar del código original. "
+                "No se ejecutó ni se guardó nada. Relee el archivo con read_file por líneas "
+                "y vuelve a generar solo el bloque pendiente sin copiar notas del historial.")
         handler = self.execute_action
         try:
             parameters = inspect.signature(handler).parameters.values()
@@ -2561,6 +2572,17 @@ class CompanionService:
                 **({"coding_agent": True} if code_mode else {}),
             )
             response = await work_session.generation(generation) if work_session else await generation
+        except ImageInputUnsupported as exc:
+            metadata = {**self._model_metadata(selection), "task_status": "needs_input",
+                        "image_input_unsupported": True}
+            stored = self._record_assistant_message(
+                str(exc), conversation_id=conversation_id, origin=origin,
+                metadata=metadata, client_message_id=reply_client_id,
+            )
+            return self._chat_response(
+                conversation_id=conversation_id, user_message=user_message,
+                assistant_message=stored, payload=metadata,
+            )
         except (httpx.HTTPError, asyncio.TimeoutError) as exc:
             if work_session is None and selection.tier in {"large", "power", "gaming_gpu"}:
                 try:

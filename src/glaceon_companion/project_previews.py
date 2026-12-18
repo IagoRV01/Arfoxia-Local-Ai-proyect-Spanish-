@@ -12,6 +12,7 @@ import time
 from pathlib import Path, PurePosixPath
 from urllib.parse import quote
 
+from .coding_agent import has_context_note
 from .workspace import workspace_root
 
 SKIP = {'.git', '.venv', 'venv', 'node_modules', '__pycache__', '.expo'}
@@ -35,6 +36,15 @@ ERROR_REPORTER = '''<script>(function(){let shown=false;function report(value){i
 
 
 def html_with_error_reporter(text):
+    # A missing </script> can prevent even the injected error handler from
+    # receiving a syntax error. Explain legacy damage without running the page.
+    if has_context_note(text):
+        return ('<!doctype html><html lang="es"><meta charset="utf-8">'
+                '<meta name="viewport" content="width=device-width,initial-scale=1">'
+                '<body style="background:#061522;color:#edfaff;font:16px system-ui;padding:20px">'
+                '<main role="alert"><h2>Proyecto incompleto</h2>'
+                'Hay una nota de contexto donde debería estar el código. '
+                'Pide a Arfoxia que reconstruya el fragmento y pulsa Recargar.</main></body></html>')
     match = re.search(r'<head(?:\s[^>]*)?>', text, re.IGNORECASE)
     if match:
         return text[:match.end()] + ERROR_REPORTER + text[match.end():]

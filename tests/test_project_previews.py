@@ -52,6 +52,13 @@ def test_generated_directories_skipped(setup, folder):
     assert all(folder not in e['entry'] for p in previews.catalogue() for e in p['entries'])
 
 
+def test_preview_explains_legacy_missing_source_without_running_broken_html():
+    html = '<head></head><script type="module">init();[Fuente de 3260 caracteres omitida SOLO del contexto tras procesar esta llamada.]'
+    page = html_with_error_reporter(html)
+    assert 'Proyecto incompleto' in page and 'Recargar' in page
+    assert '<script' not in page and 'init()' not in page
+
+
 def ticket(previews, entry='jardin/index.html'):
     session = previews.issue(ProjectPreviews._id(entry))
     return session, session['path'].split('/')[2]

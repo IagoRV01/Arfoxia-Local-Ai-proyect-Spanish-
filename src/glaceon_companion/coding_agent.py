@@ -8,6 +8,14 @@ from .work_tasks import is_work_request
 _OPTIONAL_DUAL_MODELS = frozenset(profile.model.casefold() for profile in EXTRA_DUAL_PROFILES.values())
 
 
+def has_context_note(text: str) -> bool:
+    """Recognize internal placeholders echoed back as if they were source."""
+    return bool(re.search(
+        r"\[(?:Fuente de \d+ caracteres omitida SOLO del contexto|Resultado recortado solo en contexto;)",
+        text, re.IGNORECASE,
+    ))
+
+
 def supported(selection) -> bool:
     if selection.tier != "dual":
         return False

@@ -104,6 +104,36 @@ def test_continuous_work_keeps_completed_steps_after_truncation(tmp_path, monkey
         service.close()
 
 
+@pytest.mark.parametrize("profile", ["qwen4", "obliterated"])
+def test_image_on_text_only_dual_leaves_visible_reply_and_preserves_attachment(tmp_path, monkeypatch, profile):
+    from PIL import Image
+    from glaceon_companion.model_policy import GpuSnapshot
+
+    service = make_service(tmp_path)
+    service.ollama.dual.profile_id = profile
+
+    async def select():
+        return service.ollama._dual_selection(GpuSnapshot(devices=()))
+
+    monkeypatch.setattr(service, "_select_turn_model", select)
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: pytest.fail("No network expected"))
+    try:
+        image = tmp_path / "preview.jpg"
+        Image.new("RGB", (20, 32), "grey").save(image)
+        attachment = service.add_attachment_path(image)
+        conversation = service.create_conversation("Visor")
+        row = wait_result(service, service.start_work_task(
+            "No se ve nada", conversation_id=conversation["id"], client_message_id="preview-test-101",
+            attachment_ids=[attachment.attachment_id]))
+        assert row["status"] == "needs_input" and row["calls"] == 0
+        result = row["result"]
+        assert result["image_input_unsupported"] and "Dual estándar" in result["message"]
+        assert len(result["user_message"]["attachments"]) == 1
+        assert service.ollama.dual.profile_id == profile
+    finally:
+        service.close()
+
+
 def test_http_error_after_tool_reports_status_without_replaying_work(tmp_path):
     class Interrupted(FakeOllama):
         async def chat(self, *args, **kwargs):

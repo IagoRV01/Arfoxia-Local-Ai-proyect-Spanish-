@@ -6,6 +6,15 @@ y las versiones del proyecto siguen versionado semántico.
 
 ## [Sin publicar]
 
+### Corregido — Proyectos 3D incompletos y capturas en perfiles de texto — 2026-12-18
+
+- Arfoxia descarta las escrituras y comandos que copian notas internas de
+  código omitido. El visor identifica esas notas en HTML antiguo y explica
+  cómo repararlo en vez de mostrar una página en blanco.
+- Al adjuntar una imagen a Qwen 4 compacto u Obliterated, el chat conserva el
+  archivo y explica cómo continuar con Dual estándar o solo texto, sin marcar
+  el trabajo como fallido ni cambiar de modelo automáticamente.
+
 ### Corregido — Encargos largos con Qwen 3.8 Obliterated — 2026-12-18
 
 - Activa el razonamiento predeterminado de Obliterated sin enviar el nivel

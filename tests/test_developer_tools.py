@@ -244,6 +244,25 @@ def test_large_executed_source_is_compacted_only_in_model_history(tmp_path):
         service.close()
 
 
+@pytest.mark.parametrize("action,field", [
+    ("file_operation", "content"), ("file_operation", "new_text"),
+    ("run_python", "code"), ("run_powershell", "command"),
+])
+def test_omitted_source_echo_cannot_reach_dispatch(tmp_path, monkeypatch, action, field):
+    service = make_service(tmp_path)
+    monkeypatch.setattr(service, "execute_action", lambda *a, **kw: pytest.fail("Unexpected dispatch"))
+    try:
+        original = call("file_operation", {"content": "x" * 3260})["message"]
+        compact = service._workflow_assistant_message(original)
+        marker = compact["tool_calls"][0]["function"]["arguments"]["content"]
+        for note in (marker, "[Resultado recortado solo en contexto; relee líneas concretas si necesitas más.]"):
+            result = service._execute_chat_action(action, {field: "before\n" + note + "\nafter"},
+                                                  origin="api", conversation_id="test")
+            assert not result.success and "read_file" in result.message
+    finally:
+        service.close()
+
+
 def test_empty_tool_followup_does_not_claim_task_completion(tmp_path):
     service = make_service(tmp_path)
     service.ollama = FakeOllama([call("calculate", {"expression": "2+2"}),

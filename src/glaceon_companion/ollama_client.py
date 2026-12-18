@@ -748,6 +748,10 @@ def _supports_tool_recovery(payload: dict[str, Any]) -> bool:
     return bool(payload.get("tools")) and payload["model"] in _TOOL_RECOVERY_MODELS
 
 
+class ImageInputUnsupported(RuntimeError):
+    """The selected profile cannot read a user attachment."""
+
+
 class ToolOutputTruncated(httpx.HTTPError):
     """A tool-enabled turn ran out of output; no calls from it were dispatched."""
 
@@ -1788,7 +1792,11 @@ class OllamaClient:
         text_only = is_dual and self.dual.extra_profile is not None
         if text_only:
             if any(message.get("images") and message.get("role") != "tool" for message in messages):
-                raise RuntimeError("Esta edición Dual solo admite texto. Para imágenes usa el Dual estándar.")
+                raise ImageInputUnsupported(
+                    "Este perfil Dual solo admite texto. No he podido ver la imagen. "
+                    "Para analizarla, selecciona Dual estándar y vuelve a adjuntarla, "
+                    "o describe el problema sin adjuntar la captura."
+                )
             messages = self._text_only_tool_results(messages)
         system = {
             "role": "system",
