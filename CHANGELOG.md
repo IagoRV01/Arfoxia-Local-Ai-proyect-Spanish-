@@ -6,6 +6,14 @@ y las versiones del proyecto siguen versionado semántico.
 
 ## [Sin publicar]
 
+### Mejorado — Qwen 3.8 Obliterated y seguimiento de encargos — 2026-12-18
+
+- Cambia el reparto Dual de 72/28 a 65/35 con 16.384 tokens. La comprobación
+  previa usa los pesos y las cachés medidos en ambas tarjetas, manteniendo
+  el límite de 7 GiB en la GPU de juego, incluido el escritorio.
+- Si Ollama devuelve un error HTTP después de ejecutar herramientas, Arfoxia
+  indica el código y conserva los resultados sin repetir acciones.
+
 ### Corregido — Herramientas de Qwen 4 en modo Dual — 2026-12-18
 
 - Corrige el error HTTP 500 al iniciar un chat con herramientas de archivo.

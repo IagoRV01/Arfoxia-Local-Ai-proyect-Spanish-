@@ -68,7 +68,7 @@ def test_dual_options_cannot_force_single_gpu_or_unbounded_context():
 
 
 @pytest.mark.parametrize("name,split,context", [
-    ("obliterated", "72,28", 16384), ("qwen4", "59,41", 16384),
+    ("obliterated", "65,35", 16384), ("qwen4", "59,41", 16384),
 ])
 def test_optional_dual_profiles_use_separate_store_and_gpu_limits(tmp_path, name, split, context):
     profile = EXTRA_DUAL_PROFILES[name]
@@ -104,6 +104,15 @@ def test_capacity_preview_uses_target_limits_without_selecting_it():
     assert "faltan 1 MiB" in runtime.capacity_error(snapshot(runtime.config, 5529, 391), profile)
     assert runtime.profile_id == "standard"
     assert runtime.context_tokens == 32768
+
+
+def test_obliterated_preflight_uses_measured_weights_and_includes_desktop():
+    runtime = DualGpuRuntime(CompanionConfig(), None)
+    profile = EXTRA_DUAL_PROFILES["obliterated"]
+    assert profile.required_mib() == (10383, 6530)
+    assert not runtime.capacity_error(snapshot(runtime.config, 5928, 638), profile)
+    assert "GPU 1: faltan 1 MiB" in runtime.capacity_error(snapshot(runtime.config, 5929, 638), profile)
+    assert "GPU 0: faltan 1 MiB" in runtime.capacity_error(snapshot(runtime.config, 5928, 639), profile)
 
 
 def test_qwen4_preflight_reserves_space_for_16k_cache():

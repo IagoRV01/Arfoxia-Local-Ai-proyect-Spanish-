@@ -135,7 +135,7 @@ el Dual estándar.
 
 | Perfil | GGUF | Reparto inicial 16/8 GB | Contexto de Arfoxia | Batch |
 |---|---:|---:|---:|---:|
-| Qwen 3.8 27B Obliterated | 15,66 GiB | 72/28 | 16.384 | 128 |
+| Qwen 3.8 27B Obliterated | 15,66 GiB | 65/35 | 16.384 | 128 |
 | Qwen 4 35B-A3B compacto | 18,99 GiB | 59/41 | 16.384 | 64 |
 
 Desde el 17 de diciembre, Qwen 4 y los dos perfiles Qwen 3.5 4B usan
@@ -147,6 +147,13 @@ completa (170 MiB en Qwen 4 y 544 MiB en Obliterated a 16.384 tokens).
 En Qwen 4 se suman 42,5 MiB de caché del indexador.
 
 El reparto es un objetivo por capas, no un porcentaje exacto de bytes.
+En Obliterated, el reparto 65/35 cargó 66/66 capas en GPU y situó la salida
+en la tarjeta de 8 GB. Los pesos ocuparon 9.402,66 y 5.685,66 MiB, con
+340 y 204 MiB de caché KV respectivamente. Sumando 640 MiB por GPU para
+estado recurrente, cálculo y margen, la comprobación previa requiere
+10.383 y 6.530 MiB disponibles dentro de los límites. El modelo recuperó
+una clave del inicio de una entrada de 16.122 tokens en la prueba local.
+
 Con Ollama 0.40.22, Qwen 4 cargó 42/42 capas en GPU, con 10.142,71 MiB
 de pesos en la de 16 GB y 5.866,45 MiB en la de 8 GB. Las tablas de entrada
 (3.261,96 MiB en CUDA_Host) no se descuentan de la VRAM. Con los pesos

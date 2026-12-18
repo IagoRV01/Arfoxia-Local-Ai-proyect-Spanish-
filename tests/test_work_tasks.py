@@ -3,6 +3,7 @@ import json
 import threading
 import time
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -58,6 +59,27 @@ def test_more_than_six_rounds_and_one_chat(tmp_path):
         assert len(service.database.list_conversations()['items']) == 1
         assert all('finish_task' in opts['tools'] for opts in service.ollama.options)
         assert len(service.ollama.requests[-1]) < 20
+    finally:
+        service.close()
+
+
+def test_http_error_after_tool_reports_status_without_replaying_work(tmp_path):
+    class Interrupted(FakeOllama):
+        async def chat(self, *args, **kwargs):
+            if self.requests:
+                response = httpx.Response(500, request=httpx.Request("POST", "http://localhost/api/chat"))
+                response.raise_for_status()
+            return await super().chat(*args, **kwargs)
+
+    service = make_service(tmp_path)
+    service.ollama = Interrupted([call("calculate", {"expression": "2+3"})])
+    try:
+        row = wait_result(service, start(service))
+        assert row["status"] == "blocked"
+        result = row["result"]
+        assert result["model_http_status"] == 500
+        assert "HTTP 500" in result["message"]
+        assert result["task_calls"] == len(result["action_results"]) == 1
     finally:
         service.close()
 

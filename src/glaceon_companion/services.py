@@ -2939,6 +2939,7 @@ class CompanionService:
         recovery = bool(response.get("execution_recovery"))
         recovery_reason = response.get("recovery_reason")
         final = ""
+        model_http_status = None
         pending = None
         coding = CodingEvidence() if getattr(session, "coding_agent", False) else None
         try:
@@ -3049,12 +3050,22 @@ class CompanionService:
                 recovery_reason = recovery_reason or response.get("recovery_reason")
         except WorkStopped as exc:
             session.status, final = exc.status, exc.message
+        except httpx.HTTPStatusError as exc:
+            session.status = "blocked"
+            model_http_status = exc.response.status_code
+            final = (
+                f"Ollama respondió con un error (HTTP {model_http_status}). "
+                "He detenido el encargo sin repetir comandos ni cambiar de modelo. "
+                "Revisa el progreso antes de continuar."
+            )
         except (httpx.HTTPError, asyncio.TimeoutError):
             session.status = "blocked"
             final = "La conexión con el modelo se ha interrumpido. No he repetido comandos ni cambiado de modelo; revisa el progreso antes de continuar."
         payload = {**self._model_metadata(selection), "task_id": session.id,
             "task_status": session.status, "task_calls": session.calls, "task_rounds": session.rounds,
             "action_results": [result.to_dict() for _, result in completed]}
+        if model_http_status is not None:
+            payload["model_http_status"] = model_http_status
         if coding:
             payload["coding_agent"] = {"enabled": True, "execution_verified": coding.can_finish,
                 "modified_paths": coding.files, "failed_execution_pending": coding.failed_check}

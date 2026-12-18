@@ -28,9 +28,11 @@ class DualProfile:
 
 EXTRA_DUAL_PROFILES = {
     profile.id: profile for profile in (
+        # 43/21 repeating layers, output on gaming. The 16K Q8 cache
+        # spans 10/6 attention layers; allow for recurrent and compute buffers.
         DualProfile("obliterated", "Qwen 3.8 27B Obliterated", "arfoxia-qwen38-obliterated:q4km",
-                    16384, "72,28", 128, 0, 4096, (16033 * .72, 16033 * .28),
-                    kv_mib_per_1k=(34 * .72, 34 * .28)),
+                    16384, "65,35", 128, 0, 4096, (9403, 5686),
+                    kv_mib_per_1k=(340 / 16, 204 / 16), overhead_mib=640),
         # Measured 25/15 repeating layers + output on gaming. Input embeddings
         # stay in CUDA_Host. Include both attention and indexer Q8 caches.
         DualProfile("qwen4", "Qwen 4 35B-A3B · compacto", "arfoxia-qwen4-35b:compact",
