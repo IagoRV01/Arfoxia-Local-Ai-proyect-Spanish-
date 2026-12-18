@@ -165,15 +165,26 @@ Prueba local con el modelo ya caliente: recuperó correctamente una clave
 al inicio de 16.360 tokens de entrada (12,77 s de lectura y 0,22 s para
 9 tokens de salida). Es una prueba de contexto, no de velocidad sostenida.
 
-#### Qwen 4: salida y llamadas largas
+#### Qwen 4 y Qwen 3.8 Obliterated: salida y llamadas largas
 
 La ventana de 16.384 tokens se comparte entre entrada, razonamiento y salida.
-El límite de generación por turno sube de 2.048 a 4.096. En una prueba local,
-Ollama devolvió HTTP 500 al truncar los argumentos JSON de `file_operation`
+Ambos perfiles permiten 4.096 tokens de salida por turno. En una prueba local
+con Qwen 4, Ollama devolvió HTTP 500 al truncar los argumentos JSON de `file_operation`
 en 2.048 tokens. Con 4.096 disponibles, la misma llamada terminó en 3.223
 tokens y contenía los 820 números esperados. No se ejecutó la operación.
 
-Arfoxia pide un solo paso por turno. Si Ollama notifica fin prematuro del
+En Obliterated, Arfoxia envía `think: true` para usar el nivel predeterminado
+`xhigh` de la plantilla. Esta rechaza `high` con HTTP 500 antes de generar,
+y la API nativa de Ollama 0.40.22 no acepta `xhigh` como valor explícito.
+
+Ollama puede retener los argumentos hasta completar el JSON. En una prueba
+local con Obliterated sin razonamiento, el plazo de 120 segundos interrumpió
+la llamada en curso (HTTP 500). Con 300 segundos, la misma petición terminó
+en 2 min 20 s (HTTP 200, 2.823 tokens, 20,27 tokens/s). Se comprobaron los
+720 números en memoria, sin ejecutar la escritura. El plazo ampliado se
+aplica a Obliterated con herramientas, también fuera del modo de código.
+
+En ambos perfiles Arfoxia pide un solo paso por turno. Si Ollama notifica fin prematuro del
 JSON de una herramienta o `done_reason: length`, descarta el turno antes de
 despachar acciones y vuelve a pedir solo el paso pendiente una vez, sin
 razonamiento y con hasta 6.144 tokens si caben en la ventana. Los resultados

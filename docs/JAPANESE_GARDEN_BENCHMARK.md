@@ -37,9 +37,11 @@ por sí mismas que una escena concreta generada por un modelo funcione.
 
 ## Recuperación e iteraciones
 
-Dual conserva extra high como razonamiento inicial. Cuando una generación con
-herramientas sigue razonando sin texto visible ni llamadas durante 120 segundos
-o 8 000 caracteres internos, Arfoxia cierra únicamente esa petición y la
+Dual activa el razonamiento al iniciar el encargo. Si no recibe texto visible
+ni llamadas, Arfoxia espera hasta 120 segundos o 8 000 caracteres internos.
+En modo código los límites son 300 segundos y 24 000 caracteres; Obliterated
+con herramientas también permite 300 segundos fuera del modo código.
+Al alcanzar un límite, Arfoxia cierra únicamente esa petición y la
 reintenta una vez con `think: false`. Una generación vacía terminada también
 puede recuperarse una vez. No cambia modelo/contexto, no descarga el servidor ni
 modifica los permisos; las siguientes rondas del flujo recuperado continúan sin

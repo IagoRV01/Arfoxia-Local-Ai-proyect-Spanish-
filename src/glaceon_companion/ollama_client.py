@@ -739,6 +739,15 @@ def build_system_prompt(
     )
 
 
+_TOOL_RECOVERY_MODELS = frozenset(
+    EXTRA_DUAL_PROFILES[name].model for name in ("qwen4", "obliterated")
+)
+
+
+def _supports_tool_recovery(payload: dict[str, Any]) -> bool:
+    return bool(payload.get("tools")) and payload["model"] in _TOOL_RECOVERY_MODELS
+
+
 class ToolOutputTruncated(httpx.HTTPError):
     """A tool-enabled turn ran out of output; no calls from it were dispatched."""
 
@@ -1842,9 +1851,9 @@ class OllamaClient:
                 raise httpx.ConnectError("El servidor Dual no está activo; vuelve a activarlo manualmente.")
             payload["options"] = self.dual.options()
             payload["keep_alive"] = -1
-            # Ollama 0.34 maps native 'high' to Qwen3.8's official xhigh.
-            # Literal 'xhigh' is NOT accepted by its native ThinkValue API.
-            payload["think"] = "high"
+            # Obliterated defaults to xhigh with thinking enabled. Its template
+            # rejects "high", while Ollama's native API rejects literal "xhigh".
+            payload["think"] = True if self.dual.profile_id == "obliterated" else "high"
         tool_definitions = self._tool_definitions(tools)
         request_text = turn_text if turn_text is not None else next(
             (str(message.get("content") or "") for message in reversed(messages) if message.get("role") == "user"), "")
@@ -1865,7 +1874,7 @@ class OllamaClient:
             payload["tools"] = tool_definitions
             if code_mode:
                 payload["messages"][0]["content"] += "\n\n" + CODING_PROMPT
-            if is_dual and self.dual.profile_id == "qwen4":
+            if _supports_tool_recovery(payload):
                 payload["messages"][0]["content"] += (
                     "\nPara trabajos largos, genera una sola llamada completa por turno. "
                     "Divide el código en bloques de hasta 3000 caracteres. Guarda cada bloque "
@@ -1926,17 +1935,17 @@ class OllamaClient:
             return result
 
     TOOL_PROGRESS_TIMEOUT_SECONDS = 120.0
-    CODING_PROGRESS_TIMEOUT_SECONDS = 300.0
+    LONG_TOOL_PROGRESS_TIMEOUT_SECONDS = 300.0
 
     @classmethod
     async def _chat_generation(cls, client, url, payload, *, guarded, coding=False):
-        if not payload.get("tools") or payload["model"] != EXTRA_DUAL_PROFILES["qwen4"].model:
+        if not _supports_tool_recovery(payload):
             return await cls._generate_once(client, url, payload, guarded=guarded, coding=coding)
 
         # A partial JSON object is not a command. Discard the entire model turn
         # (even earlier calls in that stream) before a single, smaller replan.
         try:
-            return await cls._qwen4_tool_turn(client, url, payload, guarded=guarded, coding=coding)
+            return await cls._dual_tool_turn(client, url, payload, guarded=guarded, coding=coding)
         except ToolOutputTruncated:
             system, *history = payload["messages"]
             retry = {
@@ -1949,12 +1958,12 @@ class OllamaClient:
                     "No repitas acciones confirmadas. No cambian los permisos."
                 )}, *history],
             }
-            result = await cls._qwen4_tool_turn(client, url, retry, guarded=False, coding=coding)
+            result = await cls._dual_tool_turn(client, url, retry, guarded=False, coding=coding)
             result.update(execution_recovery=True, recovery_reason="truncated_tool_call")
             return result
 
     @classmethod
-    async def _qwen4_tool_turn(cls, client, url, payload, *, guarded, coding):
+    async def _dual_tool_turn(cls, client, url, payload, *, guarded, coding):
         try:
             result = await cls._generate_once(client, url, payload, guarded=guarded, coding=coding)
         except httpx.HTTPStatusError as exc:
@@ -1979,8 +1988,14 @@ class OllamaClient:
             response = await client.post(url, json=payload)
             response.raise_for_status()
             return response.json()
+        # Ollama buffers tool arguments until the JSON is complete. At ~20 t/s
+        # Obliterated can legitimately be silent for over 200 s on a 4K turn.
+        long_turn = coding or (
+            payload.get("tools") and payload["model"] == EXTRA_DUAL_PROFILES["obliterated"].model
+        )
+        timeout = cls.LONG_TOOL_PROGRESS_TIMEOUT_SECONDS if long_turn else cls.TOOL_PROGRESS_TIMEOUT_SECONDS
         try:
-            async with asyncio.timeout(cls.CODING_PROGRESS_TIMEOUT_SECONDS if coding else cls.TOOL_PROGRESS_TIMEOUT_SECONDS) as deadline:
+            async with asyncio.timeout(timeout) as deadline:
                 return await cls._stream_tool_generation(client, url, payload, deadline,
                     thinking_limit=24000 if coding else 8000)
         except TimeoutError:
@@ -2011,8 +2026,7 @@ class OllamaClient:
                     raise httpx.HTTPError("Ollama devolvió un fragmento de generación inválido.")
                 chunks += 1
                 if chunk.get("error"):
-                    if (payload.get("tools") and payload["model"] == EXTRA_DUAL_PROFILES["qwen4"].model
-                            and _truncated_arguments(chunk["error"])):
+                    if _supports_tool_recovery(payload) and _truncated_arguments(chunk["error"]):
                         raise ToolOutputTruncated("Argumentos de herramienta incompletos.")
                     raise httpx.HTTPError("Ollama devolvió un error durante la generación.")
                 part = chunk.get("message") or {}

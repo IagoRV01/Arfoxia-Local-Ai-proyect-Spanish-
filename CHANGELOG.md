@@ -6,6 +6,16 @@ y las versiones del proyecto siguen versionado semántico.
 
 ## [Sin publicar]
 
+### Corregido — Encargos largos con Qwen 3.8 Obliterated — 2026-12-18
+
+- Activa el razonamiento predeterminado de Obliterated sin enviar el nivel
+  `high` que provocaba un error 500 antes de generar la respuesta.
+- Espera hasta cinco minutos en vez de dos para recibir la primera llamada
+  de herramienta cuando Ollama está preparando argumentos largos.
+- Divide los encargos en pasos cortos, descarta las llamadas truncadas y
+  vuelve a pedir una vez el paso pendiente con hasta 6.144 tokens. Conserva
+  los pasos confirmados, los 16.384 tokens de contexto y el reparto 65/35.
+
 ### Corregido — Encargos largos con Qwen 4 Dual — 2026-12-18
 
 - Amplía la salida de 2.048 a 4.096 tokens por turno y divide los encargos

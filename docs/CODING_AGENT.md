@@ -52,9 +52,12 @@ del [modo Dual](DUAL_GPU.md), sus límites de 16 GiB + 5,5 GiB, caché Q8, capas
 GPU, residencia manual y vigilancia a intervalos de 20 segundos. No se habilita
 offload de pesos a RAM. Esto no elimina el uso normal de RAM de Python/Ollama.
 
-El primer intento sigue usando `think: high`. Para código, la recuperación por
+El primer intento usa `think: high` salvo en Obliterated, cuya plantilla
+usa `xhigh` con `think: true`. Para código, la recuperación por
 falta de progreso concede hasta 300 segundos o 24.000 caracteres de razonamiento
-sin respuesta/llamada, frente a 120 segundos/8.000 en otros flujos. No expone ese
+sin respuesta/llamada, frente a 120 segundos/8.000 en otros flujos. Obliterated
+con herramientas también dispone de 300 segundos fuera del modo de código,
+pero conserva el límite de 8.000 caracteres en ese caso. No expone ese
 razonamiento. Si se agota, conserva la recuperación existente sin razonamiento
 para intentar actuar, sin descargar ni cambiar de modelo. La generación máxima
 y el contexto no se amplían para conseguir este margen.

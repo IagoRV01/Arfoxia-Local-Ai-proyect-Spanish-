@@ -63,13 +63,14 @@ def test_more_than_six_rounds_and_one_chat(tmp_path):
         service.close()
 
 
+@pytest.mark.parametrize("profile", ["qwen4", "obliterated"])
 @pytest.mark.parametrize("recovered", [True, False])
-def test_qwen4_continuous_work_keeps_completed_steps_after_truncation(tmp_path, monkeypatch, recovered):
+def test_continuous_work_keeps_completed_steps_after_truncation(tmp_path, monkeypatch, profile, recovered):
     from glaceon_companion.dual_gpu import DualGpuRuntime
     from glaceon_companion.model_policy import GpuSnapshot
 
     service = make_service(tmp_path)
-    service.ollama.dual.profile_id = "qwen4"
+    service.ollama.dual.profile_id = profile
     monkeypatch.setattr(DualGpuRuntime, "owned", property(lambda _: True))
 
     async def select():

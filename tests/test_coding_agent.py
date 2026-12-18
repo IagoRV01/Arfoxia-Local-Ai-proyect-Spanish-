@@ -79,7 +79,8 @@ def test_dual_coding_keeps_gpu_options_and_reasoning_room(monkeypatch, profile):
     assert len(requests)==1 and result['message']['content']=='Working'
     payload=requests[0]
     assert 'AGENTE DE CÓDIGO' in payload['messages'][0]['content']
-    assert payload['think']=='high' and payload['keep_alive']==-1
+    assert payload['think'] == (True if profile == 'obliterated' else 'high')
+    assert payload['keep_alive']==-1
     assert payload['options']==client.dual.options()
     assert payload['options']['num_ctx']==client.dual.context_tokens and 'main_gpu' not in payload['options']
 
